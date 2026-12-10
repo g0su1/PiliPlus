@@ -27,6 +27,7 @@ import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
 import 'package:material_design_icons_flutter/material_design_icons_flutter.dart';
 import 'package:material_ui/material_ui.dart' hide ListTile;
+import 'package:package_info_plus/package_info_plus.dart';
 
 class AboutPage extends StatefulWidget {
   const AboutPage({super.key, this.showAppBar = true});
@@ -38,7 +39,7 @@ class AboutPage extends StatefulWidget {
 }
 
 class _AboutPageState extends State<AboutPage> {
-  final currentVersion =
+  String currentVersion =
       '${BuildConfig.versionName}+${BuildConfig.versionCode}';
   RxString cacheSize = ''.obs;
 
@@ -48,6 +49,25 @@ class _AboutPageState extends State<AboutPage> {
   void initState() {
     super.initState();
     getCacheSize();
+    _loadVersion();
+  }
+
+  /// 版本以已安装 APK 的元数据为准（Gradle 的 versionName/versionCode），
+  /// 直接用 flutter build apk 构建（未注入 pili.name/pili.code）时也不会显示 SNAPSHOT
+  Future<void> _loadVersion() async {
+    try {
+      final info = await PackageInfo.fromPlatform();
+      if (mounted && info.version.isNotEmpty && info.version != '0.0.0') {
+        final code = info.buildNumber;
+        setState(() {
+          currentVersion = code.isEmpty
+              ? info.version
+              : '${info.version}+$code';
+        });
+      }
+    } catch (_) {
+      // 读不到就保留编译期注入的值
+    }
   }
 
   @override
@@ -157,7 +177,7 @@ Commit Hash: ${BuildConfig.commitHash}''',
             ),
             leading: const Icon(Icons.info_outline),
             onTap: () => PageUtils.launchURL(
-              '${Constants.sourceCodeUrl}/commit/${BuildConfig.commitHash}',
+              '${Constants.forkUrl}/commit/${BuildConfig.commitHash}',
             ),
             onLongPress: () => Utils.copyText(BuildConfig.commitHash),
             onSecondaryTap: PlatformUtils.isMobile
@@ -170,10 +190,20 @@ Commit Hash: ${BuildConfig.commitHash}''',
             color: theme.colorScheme.outlineVariant,
           ),
           ListTile(
-            onTap: () => PageUtils.launchURL(Constants.sourceCodeUrl),
+            onTap: () => PageUtils.launchURL(Constants.forkUrl),
             leading: const Icon(Icons.code),
             title: const Text('Source Code'),
-            subtitle: Text(Constants.sourceCodeUrl, style: subTitleStyle),
+            subtitle: Text(Constants.forkUrl, style: subTitleStyle),
+          ),
+          ListTile(
+            onTap: () => PageUtils.launchURL('https://github.com/g0su1'),
+            leading: const Icon(Icons.volunteer_activism_outlined),
+            title: const Text('感谢贡献人'),
+            subtitle: Text(
+              'g0su1：竖屏刷视频流、弹幕复用与后台播放',
+              style: subTitleStyle,
+            ),
+            trailing: Icon(Icons.arrow_forward, size: 16, color: outline),
           ),
           if (Platform.isAndroid)
             ListTile(
