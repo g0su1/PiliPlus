@@ -864,15 +864,24 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
           final detail = introController.videoDetail.value;
           final bvid = detail.bvid;
           if (bvid == null || bvid.isEmpty) return;
-          // 带着当前进度进入，第一条从原位置接着播
+          // 带着当前进度进入，第一条从原位置接着播。
+          // 注意：plPlayerController.position 的单位是秒（position.value = posInSeconds），
+          // 这里必须用毫秒 getter，否则会把秒当毫秒传，结果等于从头开始。
           final position = Duration(
-            milliseconds: plPlayerController.position.value,
+            milliseconds: plPlayerController.positionInMilliseconds,
           );
+          final wasPlaying = plPlayerController.playerStatus.isPlaying;
           plPlayerController.pause();
           Get.to(
             () => FollowFeedPage(
               startAt: position,
               seed: FeedVideo.fromDetail(detail),
+              // 退出竖屏时把进度还给视频页，接着看
+              onExit: (exitBvid, exitPosition, playing) {
+                if (exitBvid != bvid) return;
+                plPlayerController.seekTo(exitPosition);
+                if (playing || wasPlaying) plPlayerController.play();
+              },
             ),
           );
         },

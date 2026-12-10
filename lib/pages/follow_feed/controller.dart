@@ -11,7 +11,10 @@ import 'package:PiliPlus/models/home/rcmd/result.dart';
 import 'package:PiliPlus/models/model_hot_video_item.dart';
 import 'package:PiliPlus/models/video/play/url.dart';
 import 'package:PiliPlus/models_new/video/video_detail/data.dart';
+import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
+import 'package:PiliPlus/services/service_locator.dart';
 import 'package:PiliPlus/utils/duration_utils.dart';
+import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/video_utils.dart';
 import 'package:get/get.dart';
 import 'package:media_kit/media_kit.dart';
@@ -96,6 +99,12 @@ class FollowFeedItem {
   int? cid;
   bool? isVertical;
 
+  /// 视频总时长（毫秒），解析播放地址时取得
+  int? totalMs;
+
+  /// 服务端历史播放进度（毫秒），解析播放地址时取得
+  int? resumeAtMs;
+
   /// 解析好的播放地址，翻到该页前预取
   ({String video, String? audio})? source;
   Future<String?>? _resolving;
@@ -148,8 +157,20 @@ class FollowFeedController extends GetxController {
   /// 防止快速翻页时旧请求覆盖新的播放
   int _playToken = 0;
 
-  /// 原播放器进度只续播一次，之后翻页不再 seek
-  bool _startAtApplied = false;
+  /// 当前已经 open 的那一条，避免同一条重复 open 导致从头开始
+  int _playingIndex = -1;
+
+  /// 进入前那条视频的原进度只用于首条，之后按历史进度续播
+  bool _startAtConsumed = false;
+
+  /// 系统播放通知里上一首/下一首需要驱动 PageView，由页面注入
+  void Function(int index)? onRequestPage;
+
+  /// 退出竖屏时把当前这条与进度交回给进入前的播放器（视频页）
+  void Function(String bvid, Duration position, bool playing)? onExit;
+
+  /// 竖屏流在系统通知里的媒体 id
+  static const String _feedTag = 'follow_feed';
 
   /// 暂停播放的原因：被别的页面盖住、app 进入后台
   final Set<String> _blockers = {};
@@ -159,9 +180,21 @@ class FollowFeedController extends GetxController {
 
   bool get _canAutoPlay => _blockers.isEmpty && !_userPaused;
 
+  /// 是否持有系统通知的控制权（被别的页面盖住时让出）
+  bool _handlerBound = false;
+
   void setBlocked(String reason, bool blocked) {
     final changed = blocked ? _blockers.add(reason) : _blockers.remove(reason);
     if (!changed) return;
+    // 被视频详情等页面盖住时交出通知，回来再取回，避免抢其它播放器的通知按钮
+    if (reason == 'route') {
+      if (blocked) {
+        _releaseServiceHandler();
+      } else {
+        _bindServiceHandler();
+        _showInNotification(_playingIndex);
+      }
+    }
     if (_canAutoPlay) {
       player?.play();
     } else {
@@ -189,20 +222,120 @@ class FollowFeedController extends GetxController {
       ..setMediaHeader(userAgent: BrowserUa.pc, referer: HttpString.baseUrl)
       ..setPlaylistMode(.single);
     _subscriptions = [
-      player.stream.playing.listen((e) => isPlaying.value = e),
-      player.stream.position.listen((e) => position.value = e),
+      player.stream.playing.listen((e) {
+        isPlaying.value = e;
+        _reportPlaybackState();
+      }),
+      player.stream.position.listen((e) {
+        position.value = e;
+        _reportPlaybackState();
+      }),
       player.stream.duration.listen((e) => duration.value = e),
       player.stream.size.listen((e) => videoSize.value = e),
     ];
     this.player = player;
     this.videoController = videoController;
     playerReady.value = true;
+    _bindServiceHandler();
     if (items.isNotEmpty) {
       _playAt(currentIndex.value);
     }
   }
 
+  /// 接入 audio_service 的常驻通知：后台播放、通知栏上一首/下一首
+  void _bindServiceHandler() {
+    final handler = videoPlayerServiceHandler;
+    if (handler == null) return;
+    Future<void>? play() {
+      _userPaused = false;
+      return player?.play();
+    }
+
+    Future<void>? pause() {
+      _userPaused = true;
+      return player?.pause();
+    }
+
+    handler
+      ..isPlaying = (() => isPlaying.value)
+      ..onPlay = play
+      ..onPause = pause
+      ..onSeek = ((pos) => player?.seek(pos))
+      ..onSkipToNext = (() => _step(1))
+      ..onSkipToPrevious = (() => _step(-1));
+    _handlerBound = true;
+  }
+
+  void _unbindServiceHandler() {
+    _handlerBound = false;
+    final handler = videoPlayerServiceHandler;
+    if (handler == null) return;
+    handler
+      ..isPlaying = null
+      ..onPlay = null
+      ..onPause = null
+      ..onSeek = null
+      ..onSkipToNext = null
+      ..onSkipToPrevious = null;
+  }
+
+  void _releaseServiceHandler() {
+    _unbindServiceHandler();
+    videoPlayerServiceHandler?.onFeedItemDispose(_feedTag);
+  }
+
+  void _step(int delta) {
+    final next = currentIndex.value + delta;
+    if (next < 0 || next >= items.length) return;
+    final request = onRequestPage;
+    if (request != null) {
+      request(next);
+    } else {
+      onPageChanged(next);
+    }
+  }
+
+  void _reportPlaybackState() {
+    if (!_handlerBound) return;
+    final handler = videoPlayerServiceHandler;
+    final player = this.player;
+    if (handler == null || player == null) return;
+    final state = player.state;
+    handler.onUpdateState(
+      state.completed
+          ? PlayerStatus.completed
+          : state.playing
+          ? PlayerStatus.playing
+          : PlayerStatus.paused,
+      state.buffering,
+      false,
+      position: state.position,
+      speed: 1,
+    );
+  }
+
+  /// 通知栏展示当前这一条
+  void _showInNotification(int index) {
+    if (!_handlerBound) return;
+    if (index < 0 || index >= items.length) return;
+    final handler = videoPlayerServiceHandler;
+    if (handler == null) return;
+    final item = items[index];
+    final totalMs = item.totalMs;
+    handler.onFeedItemChange(
+      id: _feedTag,
+      title: item.video.title,
+      artist: item.video.ownerName,
+      cover: item.video.cover,
+      duration: totalMs != null && totalMs > 0
+          ? Duration(milliseconds: totalMs)
+          : null,
+    );
+  }
+
   Future<void> refreshFeed() async {
+    _cacheProgressAt(_playingIndex);
+    _playingIndex = -1;
     _recommendIdx = 0;
     _hotPage = 0;
     _hasMore = true;
@@ -282,6 +415,9 @@ class FollowFeedController extends GetxController {
   }
 
   void onPageChanged(int index) {
+    if (_playingIndex >= 0 && _playingIndex != index) {
+      _cacheProgressAt(_playingIndex);
+    }
     currentIndex.value = index;
     _playAt(index);
     if (index >= items.length - 3) {
@@ -289,14 +425,56 @@ class FollowFeedController extends GetxController {
     }
   }
 
+  /// 把当前播放进度写回本地，下次刷到这条（或进入视频页）可以接着看
+  void _cacheProgressAt(int index) {
+    if (index < 0 || index >= items.length) return;
+    final cid = items[index].cid;
+    // 优先取播放器真实位置，position.value 可能比实际滞后
+    final pos = player?.state.position ?? position.value;
+    if (cid == null || pos <= Duration.zero) return;
+    GStorage.watchProgress.put(cid.toString(), pos.inMilliseconds);
+  }
+
+  /// 这一条该从哪里起播：首条沿用原播放器进度，其余查历史播放位置
+  Duration? _startFor(int index) {
+    if (index == 0 && !_startAtConsumed) {
+      _startAtConsumed = true;
+      final startAt = this.startAt;
+      if (startAt != null && startAt > Duration.zero) {
+        final total = items[index].totalMs;
+        // 原播放器已经播到结尾的，规规矩矩从头开始
+        final finished =
+            total != null && total > 0 && startAt.inMilliseconds >= total - 400;
+        if (!finished) return startAt;
+      }
+    }
+    final item = items[index];
+    final cid = item.cid;
+    final resumeMs = cid == null
+        ? item.resumeAtMs
+        : GStorage.watchProgress.get(cid.toString()) ?? item.resumeAtMs;
+    if (resumeMs == null || resumeMs <= 0) return null;
+    final total = item.totalMs;
+    // 上次已经看到结尾的，规规矩矩从头开始
+    if (total != null && total > 0 && resumeMs >= total - 400) return null;
+    return Duration(milliseconds: resumeMs);
+  }
+
   Future<void> _playAt(int index) async {
     final player = this.player;
     if (player == null || index >= items.length) return;
+    // 这一条已经在播（例如从横屏全屏返回、PageView 复用当前页），
+    // 再 open 一次会退回开头，这里只恢复播放
+    if (_playingIndex == index && playError.value == null) {
+      if (_canAutoPlay && !player.state.playing) player.play();
+      return;
+    }
     final token = ++_playToken;
     playError.value = null;
     position.value = Duration.zero;
     duration.value = Duration.zero;
     videoSize.value = (0, 0);
+    _playingIndex = -1;
     await player.stop();
 
     final item = items[index];
@@ -315,16 +493,10 @@ class FollowFeedController extends GetxController {
           '!new_stream;!no_chapters;%${audio.length}%$audio';
     }
     _userPaused = false;
-    await player.open(Media(url), play: _canAutoPlay);
-
-    // 第一条是进入前的视频，接着原进度继续播
-    if (index == 0 && !_startAtApplied) {
-      _startAtApplied = true;
-      final startAt = this.startAt;
-      if (startAt != null && startAt > Duration.zero) {
-        await player.seek(startAt);
-      }
-    }
+    _playingIndex = index;
+    _showInNotification(index);
+    // start 交给 mpv 解码前定位，比 open 之后再 seek 可靠
+    await player.open(Media(url, start: _startFor(index)), play: _canAutoPlay);
 
     // 顺手预取下一条的播放地址，翻页时更快起播
     if (index + 1 < items.length) {
@@ -359,7 +531,10 @@ class FollowFeedController extends GetxController {
       case Success(:final response):
         final source = _pickSource(response);
         if (source == null) return '没有可播放的视频流';
-        item.source = source;
+        item
+          ..source = source
+          ..totalMs = response.timeLength
+          ..resumeAtMs = response.lastPlayTime;
         return null;
       case Error(:final errMsg):
         return errMsg ?? '获取播放地址失败';
@@ -403,11 +578,21 @@ class FollowFeedController extends GetxController {
 
   @override
   void onClose() {
+    final index = _playingIndex;
+    // 先取播放器真实状态，dispose 之后就读不到了
+    final pos = player?.state.position ?? position.value;
+    final playing = player?.state.playing ?? isPlaying.value;
+    _cacheProgressAt(index);
+    _releaseServiceHandler();
     _playToken++;
     for (final e in _subscriptions ?? const <StreamSubscription>[]) {
       e.cancel();
     }
     player?.dispose();
+    // 释放自己的音源之后再把进度交给视频页，避免两个播放器短暂同时出声
+    if (index >= 0 && index < items.length && pos > Duration.zero) {
+      onExit?.call(items[index].bvid, pos, playing);
+    }
     super.onClose();
   }
 }

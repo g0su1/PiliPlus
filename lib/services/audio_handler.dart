@@ -346,6 +346,36 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
     setMediaItem(mediaItem);
   }
 
+  /// 竖屏刷视频流：每条切换时刷新常驻通知，避免一条条堆积
+  void onFeedItemChange({
+    required String id,
+    required String title,
+    String? artist,
+    String? cover,
+    Duration? duration,
+  }) {
+    if (!enableBackgroundPlay) return;
+    final mediaItem = MediaItem(
+      id: id,
+      title: title,
+      artist: artist,
+      duration: duration ?? Duration.zero,
+      artUri: cover == null
+          ? null
+          : Uri.parse(ImageUtils.safeThumbnailUrl(cover)),
+    );
+    _item.removeWhere((e) => e.id == id);
+    _item.add(mediaItem);
+    setMediaItem(mediaItem);
+  }
+
+  /// 竖屏流退出时只清理自己的通知，不影响其它播放器
+  void onFeedItemDispose(String id) {
+    if (!enableBackgroundPlay) return;
+    _item.removeWhere((e) => e.id == id);
+    if (_item.isEmpty) clear();
+  }
+
   void onVideoDetailDispose(String herotag) {
     if (!enableBackgroundPlay) return;
 

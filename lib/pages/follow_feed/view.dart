@@ -8,6 +8,7 @@ import 'package:PiliPlus/pages/follow_feed/fullscreen.dart';
 import 'package:PiliPlus/utils/duration_utils.dart';
 import 'package:PiliPlus/utils/num_utils.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
+import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:get/get.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -17,13 +18,16 @@ import 'package:media_kit_video/media_kit_video.dart';
 /// 第一条固定是进入前正在看的视频，继续播而不是换视频；
 /// 上滑之后才是随机推荐的视频。
 class FollowFeedPage extends StatefulWidget {
-  const FollowFeedPage({super.key, this.seed, this.startAt});
+  const FollowFeedPage({super.key, this.seed, this.startAt, this.onExit});
 
   /// 进入前正在播放的视频
   final FeedVideo? seed;
 
   /// 原播放器进度
   final Duration? startAt;
+
+  /// 退出竖屏时把当前这条与进度交回给进入前的播放器，让它接着播
+  final void Function(String bvid, Duration position, bool playing)? onExit;
 
   @override
   State<FollowFeedPage> createState() => _FollowFeedPageState();
@@ -47,6 +51,15 @@ class _FollowFeedPageState extends State<FollowFeedPage>
     _controller = Get.put(
       FollowFeedController(seed: widget.seed, startAt: widget.startAt),
     );
+    _controller.onExit = widget.onExit;
+    // 通知栏上一首/下一首要能带动翻页
+    _controller.onRequestPage = (index) {
+      if (mounted && _pageController.hasClients) {
+        _pageController.jumpToPage(index);
+      } else {
+        _controller.onPageChanged(index);
+      }
+    };
     WidgetsBinding.instance.addObserver(this);
   }
 
@@ -61,12 +74,22 @@ class _FollowFeedPageState extends State<FollowFeedPage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    _controller.setBlocked('background', state != .resumed);
+    // 与视频页一致：只有 paused/detached 才算进后台，
+    // 且开了「后台播放」就不暂停，交给常驻通知继续播
+    final background = const <AppLifecycleState>[
+      .paused,
+      .detached,
+    ].contains(state);
+    _controller.setBlocked(
+      'background',
+      background && !Pref.continuePlayInBackground,
+    );
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _controller.onRequestPage = null;
     _pageController.dispose();
     Get.delete<FollowFeedController>();
     super.dispose();
