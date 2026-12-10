@@ -33,9 +33,9 @@ android {
         minSdk = flutter.minSdkVersion
         targetSdk = 37
         versionCode = flutter.versionCode
-        // WorkBuddy: 展示版本固定为四段式（pubspec 只接受三段 semver），
+        // WorkBuddy: 展示版本在此固定，避免忘带 --build-name 时退回 pubspec 的旧值；
         // Komi Store 按 versionCode + versionName 判断更新，改版本时两处都要递增
-        versionName = "2.2.1.1"
+        versionName = "2.2.2"
     }
 
     packagingOptions {
