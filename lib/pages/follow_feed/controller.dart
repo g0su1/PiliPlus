@@ -23,6 +23,7 @@ import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/video_utils.dart';
 import 'package:get/get.dart';
+import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -223,7 +224,7 @@ class FollowFeedController extends GetxController {
   void Function(int index)? onRequestPage;
 
   /// 退出竖屏时把当前这条与进度交回给进入前的播放器（视频页）
-  void Function(String bvid, Duration position, bool playing)? onExit;
+  void Function(FollowFeedItem item, Duration position, bool playing)? onExit;
 
   /// 竖屏流在系统通知里的媒体 id
   static const String _feedTag = 'follow_feed';
@@ -277,6 +278,13 @@ class FollowFeedController extends GetxController {
     player
       ..setMediaHeader(userAgent: BrowserUa.pc, referer: HttpString.baseUrl)
       ..setPlaylistMode(.single);
+    // 切换媒体时尽量复用音频输出与解码链（格式一致才生效），
+    // 少了 AO 重建这一步，新视频前几帧的音频抖动/爆音会小很多
+    try {
+      player.setProperty('gapless-audio', 'weak');
+    } catch (_) {
+      // 平台不支持该属性时忽略，不影响播放
+    }
     _subscriptions = [
       player.stream.playing.listen((e) {
         isPlaying.value = e;
@@ -369,7 +377,7 @@ class FollowFeedController extends GetxController {
       state.buffering,
       false,
       position: state.position,
-      speed: 1,
+      speed: state.rate > 0 ? state.rate : 1,
     );
   }
 
@@ -436,8 +444,47 @@ class FollowFeedController extends GetxController {
     _isLoadingMore = false;
   }
 
-  /// 推荐流 + 热门流混合，去重后打乱，实现"从感兴趣的视频里随机播放"
+  /// 判定"看过"的下限：播放过 1 秒以上就不再推荐，太短多半是误触
+  static const int _watchedMs = 1000;
+
+  /// 一轮过滤后剩不下几条时会再拉，最多拉这么多轮
+  static const int _fetchRounds = 4;
+
+  /// 手头攒够这么多条就够刷了，不用继续拉
+  static const int _minItems = 6;
+
+  /// 本地已有播放记录的视频视为看过，不再推荐
+  bool _isWatched(FeedVideo video) {
+    final cid = video.cid;
+    if (cid == null) return false;
+    final pos = GStorage.watchProgress.get(cid.toString());
+    return pos != null && pos >= _watchedMs;
+  }
+
+  /// 推荐流 + 热门流混合，去重、剔除看过的，然后打乱
+  ///
+  /// 剔除后可能剩不下几条，必要时多拉几轮，避免首页只剩当前这条
   Future<LoadingState<List<FollowFeedItem>>> _fetch() async {
+    final picked = <FollowFeedItem>[];
+    for (var round = 0; round < _fetchRounds; round++) {
+      final res = await _fetchOnce();
+      switch (res) {
+        case Error(:final errMsg):
+          if (picked.isEmpty) return Error(errMsg);
+          return Success(picked);
+        case Success(:final response):
+          picked.addAll(response);
+          if (picked.length >= _minItems || response.isEmpty || !_hasMore) {
+            return Success(picked);
+          }
+        case Loading():
+          break;
+      }
+    }
+    return Success(picked);
+  }
+
+  Future<LoadingState<List<FollowFeedItem>>> _fetchOnce() async {
     final results = await Future.wait([
       VideoHttp.rcmdVideoListApp(freshIdx: _recommendIdx),
       VideoHttp.hotVideoList(pn: _hotPage + 1, ps: 20),
@@ -465,9 +512,18 @@ class FollowFeedController extends GetxController {
       }
     }
 
-    // 跨页去重 + 打乱
-    final fresh = videos.where((e) => _seen.add(e.bvid)).toList()..shuffle(Random());
-    _hasMore = fresh.isNotEmpty;
+    // 跨页去重 + 剔除看过的，最后打乱
+    final fresh = <FeedVideo>[];
+    var unseen = 0;
+    for (final video in videos) {
+      // 看过的也记进 _seen，免得每一轮反复拉回来
+      if (!_seen.add(video.bvid)) continue;
+      unseen++;
+      if (!_isWatched(video)) fresh.add(video);
+    }
+    // 还有没有更多，看的是去重后的新条目，不是过滤后的
+    _hasMore = unseen > 0;
+    fresh.shuffle(Random());
     return Success(
       fresh.map((e) => FollowFeedItem(video: e)).toList(growable: true),
     );
@@ -530,11 +586,13 @@ class FollowFeedController extends GetxController {
     }
     final token = ++_playToken;
     playError.value = null;
-    position.value = Duration.zero;
-    duration.value = Duration.zero;
-    videoSize.value = (0, 0);
     _playingIndex = -1;
-    await player.stop();
+    // 换条视频时别把加速带到下一条
+    await endBoost();
+    // 先暂停而不是 stop()：解析地址有网络耗时，不暂停上一条会一直出声；
+    // 但 stop() 会把 mpv 的音频输出整个关掉，下次 open 要重建 AO、重新填缓冲，
+    // 切换瞬间的前几帧就容易抖。pause 只停送数据，AO 还热着。
+    await player.pause();
 
     final item = items[index];
     final err = await _resolve(item);
@@ -555,14 +613,20 @@ class FollowFeedController extends GetxController {
     _playingIndex = index;
     _showInNotification(index);
     final start = _startFor(index);
-    // start 交给 mpv 解码前定位，比 open 之后再 seek 可靠
+    // 清空上一条的进度显示放在 open 之后由流事件填，这里只重置画面状态
+    position.value = Duration.zero;
+    duration.value = Duration.zero;
+    videoSize.value = (0, 0);
+    // start 交给 mpv 解码前定位，比 open 之后再 seek 可靠；
+    // 直接把新媒体 open 上去覆盖旧的，不经过 stop 那条关音频输出的路
     await player.open(Media(url, start: start), play: _canAutoPlay);
     // 弹幕跟着这一条一起换，从实际起播位置所在分段开始拉
     _attachDanmaku(index, start);
 
-    // 顺手预取下一条的播放地址，翻页时更快起播
-    if (index + 1 < items.length) {
-      _resolve(items[index + 1]);
+    // 顺手预取后面两条的播放地址：地址在手时切页只需 open，
+    // 解析耗时被吃掉，切换时的空档和音频抖动都会小很多
+    for (var i = index + 1; i <= index + 2 && i < items.length; i++) {
+      _resolve(items[i]);
     }
   }
 
@@ -638,6 +702,32 @@ class FollowFeedController extends GetxController {
 
   void seek(Duration to) => player?.seek(to);
 
+  /// 长按加速的倍速
+  static const double boostRate = 2.0;
+
+  /// 是否处于长按加速中
+  final RxBool boosting = false.obs;
+
+  /// 加速前的倍速，松手原样还回去
+  double _rateBeforeBoost = 1.0;
+
+  Future<void> startBoost() async {
+    final player = this.player;
+    if (player == null || boosting.value) return;
+    _rateBeforeBoost = player.state.rate > 0 ? player.state.rate : 1.0;
+    boosting.value = true;
+    HapticFeedback.mediumImpact();
+    await player.setRate(boostRate);
+  }
+
+  Future<void> endBoost() async {
+    if (!boosting.value) return;
+    boosting.value = false;
+    final player = this.player;
+    if (player == null) return;
+    await player.setRate(_rateBeforeBoost);
+  }
+
   @override
   void onClose() {
     final index = _playingIndex;
@@ -656,7 +746,7 @@ class FollowFeedController extends GetxController {
     player?.dispose();
     // 释放自己的音源之后再把进度交给视频页，避免两个播放器短暂同时出声
     if (index >= 0 && index < items.length && pos > Duration.zero) {
-      onExit?.call(items[index].bvid, pos, playing);
+      onExit?.call(items[index], pos, playing);
     }
     super.onClose();
   }

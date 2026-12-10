@@ -62,6 +62,7 @@ import 'package:PiliPlus/utils/feed_back.dart';
 import 'package:PiliPlus/utils/image_utils.dart';
 import 'package:PiliPlus/utils/ios/pip_helper.dart';
 import 'package:PiliPlus/utils/mobile_observer.dart';
+import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
@@ -876,11 +877,31 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
             () => FollowFeedPage(
               startAt: position,
               seed: FeedVideo.fromDetail(detail),
-              // 退出竖屏时把进度还给视频页，接着看
-              onExit: (exitBvid, exitPosition, playing) {
-                if (exitBvid != bvid) return;
-                plPlayerController.seekTo(exitPosition);
-                if (playing || wasPlaying) plPlayerController.play();
+              // 退出竖屏时把进度还给视频页，接着看；翻过页就换成翻到的那一条
+              onExit: (item, exitPosition, playing) {
+                if (item.bvid == bvid) {
+                  plPlayerController.seekTo(exitPosition);
+                  if (playing || wasPlaying) plPlayerController.play();
+                  return;
+                }
+                // 竖屏已经刷到别的视频：把这个视频页整页替换成那一条，
+                // 带着进度过去，返回栈里不会残留原来那条
+                final cid = item.cid;
+                if (cid == null) return;
+                plPlayerController.pause();
+                // 此刻竖屏页正在 pop，等这一帧走完再改路由栈，
+                // 免得 off 动到还在做退场动画的路由
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  PageUtils.toVideoPage(
+                    bvid: item.bvid,
+                    cid: cid,
+                    cover: item.video.cover,
+                    title: item.video.title,
+                    progress: exitPosition.inMilliseconds,
+                    isVertical: item.isVertical ?? false,
+                    off: true,
+                  );
+                });
               },
             ),
           );

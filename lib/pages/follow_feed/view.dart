@@ -29,7 +29,7 @@ class FollowFeedPage extends StatefulWidget {
   final Duration? startAt;
 
   /// 退出竖屏时把当前这条与进度交回给进入前的播放器，让它接着播
-  final void Function(String bvid, Duration position, bool playing)? onExit;
+  final void Function(FollowFeedItem item, Duration position, bool playing)? onExit;
 
   @override
   State<FollowFeedPage> createState() => _FollowFeedPageState();
@@ -328,6 +328,10 @@ class _FeedPage extends StatelessWidget {
       // 不注册 onTap，双击不必等 tap 超时，响应更跟手
       behavior: HitTestBehavior.opaque,
       onDoubleTap: controller.togglePlay,
+      // 长按 2 倍速，松手恢复
+      onLongPressStart: (_) => controller.startBoost(),
+      onLongPressEnd: (_) => controller.endBoost(),
+      onLongPressCancel: controller.endBoost,
       child: Stack(
         fit: StackFit.expand,
         children: [
@@ -387,6 +391,49 @@ class _FeedPage extends StatelessWidget {
             }
             return const SizedBox.shrink();
           }),
+          // 长按加速提示
+          Positioned(
+            top: MediaQuery.paddingOf(context).top + 64,
+            left: 0,
+            right: 0,
+            child: IgnorePointer(
+              child: Obx(
+                () => controller.boosting.value
+                    ? Center(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.black54,
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.fast_forward_rounded,
+                                size: 16,
+                                color: Colors.white,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                '${FollowFeedController.boostRate.toStringAsFixed(1)}x 加速中',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      )
+                    : const SizedBox.shrink(),
+              ),
+            ),
+          ),
           // 横屏视频画面正下方的「全屏」按钮
           LayoutBuilder(
             builder: (context, constraints) => Stack(
