@@ -1,9 +1,11 @@
 import 'package:PiliPlus/common/widgets/image/network_img_layer.dart';
+import 'package:PiliPlus/common/widgets/custom_icon.dart';
 import 'package:PiliPlus/common/widgets/route_aware_mixin.dart';
 import 'package:PiliPlus/common/widgets/loading_widget/http_error.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/http/search.dart';
 import 'package:PiliPlus/pages/follow_feed/controller.dart';
+import 'package:PiliPlus/pages/follow_feed/danmaku.dart';
 import 'package:PiliPlus/pages/follow_feed/fullscreen.dart';
 import 'package:PiliPlus/utils/duration_utils.dart';
 import 'package:PiliPlus/utils/num_utils.dart';
@@ -97,8 +99,12 @@ class _FollowFeedPageState extends State<FollowFeedPage>
 
   Future<void> _enterFullscreen() async {
     await FollowFeedFullscreenPage.open(_controller);
+    if (!mounted) return;
+    // 全屏页给弹幕绑了新的渲染控制器，回来后让竖屏这层重新挂一次
+    _controller.dm?.reset();
+    _controller.dmTicket.value++;
     // 全屏里可能翻过页，回到竖屏时停在同一条
-    if (mounted && _pageController.hasClients) {
+    if (_pageController.hasClients) {
       _pageController.jumpToPage(_controller.currentIndex.value);
     }
   }
@@ -118,6 +124,54 @@ class _FollowFeedPageState extends State<FollowFeedPage>
         children: [
           Positioned.fill(
             child: Obx(() => _buildBody(_controller.state.value)),
+          ),
+          // 弹幕铺在视频之上、信息层之下
+          Positioned.fill(
+            child: Obx(() {
+              final ticket = _controller.dmTicket.value;
+              final dm = _controller.dm;
+              if (dm == null) return const SizedBox.shrink();
+              return FeedDanmakuLayer(
+                key: ValueKey(ticket),
+                danmaku: dm,
+                size: MediaQuery.sizeOf(context),
+                enabled: _controller.dmEnabled,
+                opacity: _controller.dmOpacity,
+              );
+            }),
+          ),
+          Positioned(
+            right: 10,
+            bottom: padding.bottom + 96,
+            child: Column(
+              children: [
+                _SideBtn(
+                  tooltip: '弹幕',
+                  onTap: _controller.toggleDanmaku,
+                  icon: Obx(
+                    () => Icon(
+                      _controller.dmEnabled.value
+                          ? CustomIcons.dm_on
+                          : CustomIcons.dm_off,
+                      size: 24,
+                      color: _controller.dmEnabled.value
+                          ? Colors.white
+                          : Colors.white70,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                _SideBtn(
+                  tooltip: '弹幕设置',
+                  onTap: () => _controller.showDanmakuSetting(context),
+                  icon: const Icon(
+                    CustomIcons.dm_settings,
+                    size: 24,
+                    color: Colors.white,
+                  ),
+                ),
+              ],
+            ),
           ),
           Positioned(
             top: padding.top,
@@ -187,6 +241,32 @@ class _FollowFeedPageState extends State<FollowFeedPage>
 
 const _textShadow = [Shadow(blurRadius: 6, color: Colors.black54)];
 
+/// 右侧竖排圆角按钮：弹幕开关、弹幕设置
+class _SideBtn extends StatelessWidget {
+  const _SideBtn({
+    required this.tooltip,
+    required this.icon,
+    required this.onTap,
+  });
+
+  final String tooltip;
+  final Widget icon;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      tooltip: tooltip,
+      onPressed: onTap,
+      icon: icon,
+      style: IconButton.styleFrom(
+        backgroundColor: Colors.black38,
+        minimumSize: const Size(44, 44),
+      ),
+    );
+  }
+}
+
 class _ErrorView extends StatelessWidget {
   const _ErrorView({required this.message, required this.onRetry});
 
@@ -244,9 +324,10 @@ class _FeedPage extends StatelessWidget {
     final video = item.video;
     final bottom = MediaQuery.paddingOf(context).bottom;
     return GestureDetector(
+      // 单击不响应（只吞掉事件，避免误触），双击才暂停/播放；
+      // 不注册 onTap，双击不必等 tap 超时，响应更跟手
       behavior: HitTestBehavior.opaque,
-      onTap: controller.togglePlay,
-      onDoubleTap: _openDetail,
+      onDoubleTap: controller.togglePlay,
       child: Stack(
         fit: StackFit.expand,
         children: [

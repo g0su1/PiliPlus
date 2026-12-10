@@ -11,12 +11,19 @@ import 'package:PiliPlus/models/home/rcmd/result.dart';
 import 'package:PiliPlus/models/model_hot_video_item.dart';
 import 'package:PiliPlus/models/video/play/url.dart';
 import 'package:PiliPlus/models_new/video/video_detail/data.dart';
+import 'package:PiliPlus/pages/follow_feed/danmaku.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
+import 'package:PiliPlus/plugin/pl_player/utils/danmaku_setting_sheet.dart';
 import 'package:PiliPlus/services/service_locator.dart';
+import 'package:PiliPlus/utils/danmaku_utils.dart';
 import 'package:PiliPlus/utils/duration_utils.dart';
+import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
+import 'package:PiliPlus/utils/storage_key.dart';
+import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/video_utils.dart';
 import 'package:get/get.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
@@ -150,6 +157,55 @@ class FollowFeedController extends GetxController {
   final Rx<(int, int)> videoSize = (0, 0).obs;
   bool get isLandscapeVideo => videoSize.value.$1 > videoSize.value.$2;
 
+  /// 弹幕开关与不透明度，与视频页共用同一份设置
+  late final RxBool dmEnabled = Pref.enableShowDanmaku.obs;
+  late final RxDouble dmOpacity = Pref.danmakuOpacity.obs;
+
+  /// 当前视频的弹幕，切页时重建
+  FeedDanmaku? dm;
+
+  /// 弹幕层重建信号：换一条视频就 +1，让 DanmakuScreen 绑上新的控制器
+  final RxInt dmTicket = 0.obs;
+
+  void toggleDanmaku() {
+    final value = !dmEnabled.value;
+    dmEnabled.value = value;
+    GStorage.setting.put(SettingBoxKey.enableShowDanmaku, value);
+    if (value) {
+      // 重新打开时补拉当前分段，并从当前位置立刻投放
+      dm
+        ?..query(DmUtils.calcSegment(position.value.inMilliseconds))
+        ..onPosition(position.value);
+    }
+  }
+
+  /// 弹幕设置：面板与视频页共用 danmaku_setting_sheet.dart
+  void showDanmakuSetting(BuildContext context) {
+    showDanmakuSettingSheet(
+      showSheet: (builder) => PageUtils.showVideoBottomSheet(
+        context,
+        maxWidth: 512,
+        child: StatefulBuilder(builder: builder),
+      ),
+      getController: () => dm?.controller,
+      isFullScreen: false,
+      speed: 1,
+      opacity: dmOpacity,
+    );
+  }
+
+  void _attachDanmaku(int index, Duration? start) {
+    dm?.dispose();
+    dm = null;
+    final cid = index >= 0 && index < items.length ? items[index].cid : null;
+    if (cid != null) {
+      dm = FeedDanmaku(cid)
+        ..setPlaying(_canAutoPlay)
+        ..query(DmUtils.calcSegment(start?.inMilliseconds ?? 0));
+    }
+    dmTicket.value++;
+  }
+
   /// 横屏全屏页打开时，竖屏页被盖住也不暂停
   bool inFullscreen = false;
   List<StreamSubscription>? _subscriptions;
@@ -224,10 +280,13 @@ class FollowFeedController extends GetxController {
     _subscriptions = [
       player.stream.playing.listen((e) {
         isPlaying.value = e;
+        dm?.setPlaying(e);
         _reportPlaybackState();
       }),
       player.stream.position.listen((e) {
         position.value = e;
+        // 关掉弹幕就不驱动，省掉按段拉取的请求
+        if (dmEnabled.value) dm?.onPosition(e);
         _reportPlaybackState();
       }),
       player.stream.duration.listen((e) => duration.value = e),
@@ -495,8 +554,11 @@ class FollowFeedController extends GetxController {
     _userPaused = false;
     _playingIndex = index;
     _showInNotification(index);
+    final start = _startFor(index);
     // start 交给 mpv 解码前定位，比 open 之后再 seek 可靠
-    await player.open(Media(url, start: _startFor(index)), play: _canAutoPlay);
+    await player.open(Media(url, start: start), play: _canAutoPlay);
+    // 弹幕跟着这一条一起换，从实际起播位置所在分段开始拉
+    _attachDanmaku(index, start);
 
     // 顺手预取下一条的播放地址，翻页时更快起播
     if (index + 1 < items.length) {
@@ -585,6 +647,9 @@ class FollowFeedController extends GetxController {
     _cacheProgressAt(index);
     _releaseServiceHandler();
     _playToken++;
+    dm?.dispose();
+    dm = null;
+    dmTicket.value++;
     for (final e in _subscriptions ?? const <StreamSubscription>[]) {
       e.cancel();
     }

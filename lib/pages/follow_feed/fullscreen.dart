@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:PiliPlus/common/widgets/image/network_img_layer.dart';
 import 'package:PiliPlus/pages/follow_feed/controller.dart';
+import 'package:PiliPlus/pages/follow_feed/danmaku.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/fullscreen.dart';
 import 'package:PiliPlus/utils/duration_utils.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
@@ -95,6 +96,21 @@ class _FollowFeedFullscreenPageState extends State<FollowFeedFullscreenPage> {
                 itemBuilder: _buildPage,
               ),
             ),
+          ),
+          // 与竖屏页共用同一份弹幕数据，这里只需要再铺一层渲染
+          Positioned.fill(
+            child: Obx(() {
+              final ticket = _controller.dmTicket.value;
+              final dm = _controller.dm;
+              if (dm == null) return const SizedBox.shrink();
+              return FeedDanmakuLayer(
+                key: ValueKey(ticket),
+                danmaku: dm,
+                size: MediaQuery.sizeOf(context),
+                enabled: _controller.dmEnabled,
+                opacity: _controller.dmOpacity,
+              );
+            }),
           ),
           Positioned.fill(
             child: IgnorePointer(
