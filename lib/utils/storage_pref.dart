@@ -174,8 +174,9 @@ abstract final class Pref {
           .toSet() ??
       MsgUnReadType.values.toSet();
 
-  static NavigationBarType get defaultHomePage =>
-      NavigationBarType.values[defaultHomePageIndex];
+  static NavigationBarType get defaultHomePage => NavigationBarType.values[
+    defaultHomePageIndex.clamp(0, NavigationBarType.values.length - 1)
+  ];
 
   static int get defaultHomePageIndex => _setting.get(
     SettingBoxKey.defaultHomePage,

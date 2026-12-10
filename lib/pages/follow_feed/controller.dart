@@ -1,0 +1,413 @@
+import 'dart:async';
+import 'dart:math';
+
+import 'package:PiliPlus/http/browser_ua.dart';
+import 'package:PiliPlus/http/constants.dart';
+import 'package:PiliPlus/http/loading_state.dart';
+import 'package:PiliPlus/http/search.dart';
+import 'package:PiliPlus/http/video.dart';
+import 'package:PiliPlus/models/common/video/video_type.dart';
+import 'package:PiliPlus/models/home/rcmd/result.dart';
+import 'package:PiliPlus/models/model_hot_video_item.dart';
+import 'package:PiliPlus/models/video/play/url.dart';
+import 'package:PiliPlus/models_new/video/video_detail/data.dart';
+import 'package:PiliPlus/utils/duration_utils.dart';
+import 'package:PiliPlus/utils/video_utils.dart';
+import 'package:get/get.dart';
+import 'package:media_kit/media_kit.dart';
+import 'package:media_kit_video/media_kit_video.dart';
+
+/// 竖屏流里的一条视频：统一封装推荐流与热门流的字段差异
+class FeedVideo {
+  FeedVideo({
+    required this.bvid,
+    required this.title,
+    required this.cover,
+    this.cid,
+    this.ownerName,
+    this.ownerMid,
+    this.view,
+    this.danmu,
+    this.durationText,
+  });
+
+  final String bvid;
+  final String title;
+  final String? cover;
+  final int? cid;
+  final String? ownerName;
+  final int? ownerMid;
+  final int? view;
+  final int? danmu;
+  final String? durationText;
+
+  factory FeedVideo.fromRecommend(RcmdVideoItemAppModel item) => FeedVideo(
+        bvid: item.bvid!,
+        title: item.title,
+        cover: item.cover,
+        cid: item.cid,
+        ownerName: item.owner.name,
+        ownerMid: item.owner.mid,
+        view: item.stat.view,
+        danmu: item.stat.danmu,
+        durationText: item.duration > 0
+            ? DurationUtils.formatDuration(item.duration)
+            : null,
+      );
+
+  factory FeedVideo.fromHot(HotVideoItemModel item) => FeedVideo(
+        bvid: item.bvid!,
+        title: item.title,
+        cover: item.cover,
+        cid: item.cid,
+        ownerName: item.owner.name,
+        ownerMid: item.owner.mid,
+        view: item.stat.view,
+        danmu: item.stat.danmu,
+        durationText: item.duration > 0
+            ? DurationUtils.formatDuration(item.duration)
+            : null,
+      );
+
+  /// 由播放页的视频详情构造，作为竖屏流的第一条（继续播放当前视频）
+  factory FeedVideo.fromDetail(VideoDetailData detail) => FeedVideo(
+        bvid: detail.bvid!,
+        title: detail.title ?? '',
+        cover: detail.pic,
+        cid: detail.cid,
+        ownerName: detail.owner?.name,
+        ownerMid: detail.owner?.mid,
+        view: detail.stat?.view,
+        danmu: detail.stat?.danmaku,
+        durationText: (detail.duration ?? 0) > 0
+            ? DurationUtils.formatDuration(detail.duration)
+            : null,
+      );
+}
+
+/// 竖屏流中可直接播放的一条投稿
+class FollowFeedItem {
+  FollowFeedItem({required this.video});
+
+  final FeedVideo video;
+
+  String get bvid => video.bvid;
+
+  int? cid;
+  bool? isVertical;
+
+  /// 解析好的播放地址，翻到该页前预取
+  ({String video, String? audio})? source;
+  Future<String?>? _resolving;
+}
+
+class FollowFeedController extends GetxController {
+  FollowFeedController({this.seed, this.startAt});
+
+  /// 进入竖屏流前正在播放的视频，固定作为第一条，继续播放而不是换视频
+  final FeedVideo? seed;
+
+  /// 原播放器进度，第一条从中断处接着播
+  final Duration? startAt;
+
+  /// 只取 1080P 及以下，竖屏刷视频不需要更高清晰度，也省流量
+  static const int _maxQn = 80;
+
+  /// AVC 兼容性最好
+  static const int _avcCodecId = 7;
+
+  final RxList<FollowFeedItem> items = <FollowFeedItem>[].obs;
+  final Rx<LoadingState<void>> state = LoadingState<void>.loading().obs;
+  final RxInt currentIndex = 0.obs;
+  final RxnString playError = RxnString();
+
+  /// 推荐流游标（freshIdx）与热门流页码
+  int _recommendIdx = 0;
+  int _hotPage = 0;
+  bool _hasMore = true;
+  bool _isLoadingMore = false;
+
+  /// 已出现过的 bvid，跨页去重
+  final Set<String> _seen = <String>{};
+
+  Player? player;
+  VideoController? videoController;
+  final RxBool playerReady = false.obs;
+  final RxBool isPlaying = false.obs;
+  final Rx<Duration> position = Duration.zero.obs;
+  final Rx<Duration> duration = Duration.zero.obs;
+
+  /// 当前视频的像素尺寸，用来判断是不是横屏视频
+  final Rx<(int, int)> videoSize = (0, 0).obs;
+  bool get isLandscapeVideo => videoSize.value.$1 > videoSize.value.$2;
+
+  /// 横屏全屏页打开时，竖屏页被盖住也不暂停
+  bool inFullscreen = false;
+  List<StreamSubscription>? _subscriptions;
+
+  /// 防止快速翻页时旧请求覆盖新的播放
+  int _playToken = 0;
+
+  /// 原播放器进度只续播一次，之后翻页不再 seek
+  bool _startAtApplied = false;
+
+  /// 暂停播放的原因：被别的页面盖住、app 进入后台
+  final Set<String> _blockers = {};
+
+  /// 用户单击暂停后，恢复可见时不自动续播
+  bool _userPaused = false;
+
+  bool get _canAutoPlay => _blockers.isEmpty && !_userPaused;
+
+  void setBlocked(String reason, bool blocked) {
+    final changed = blocked ? _blockers.add(reason) : _blockers.remove(reason);
+    if (!changed) return;
+    if (_canAutoPlay) {
+      player?.play();
+    } else {
+      player?.pause();
+    }
+  }
+
+  @override
+  void onInit() {
+    super.onInit();
+    _initPlayer();
+    refreshFeed();
+  }
+
+  Future<void> _initPlayer() async {
+    final player = await Player.create(
+      configuration: const PlayerConfiguration(),
+    );
+    final videoController = await VideoController.create(player);
+    if (isClosed) {
+      player.dispose();
+      return;
+    }
+    player
+      ..setMediaHeader(userAgent: BrowserUa.pc, referer: HttpString.baseUrl)
+      ..setPlaylistMode(.single);
+    _subscriptions = [
+      player.stream.playing.listen((e) => isPlaying.value = e),
+      player.stream.position.listen((e) => position.value = e),
+      player.stream.duration.listen((e) => duration.value = e),
+      player.stream.size.listen((e) => videoSize.value = e),
+    ];
+    this.player = player;
+    this.videoController = videoController;
+    playerReady.value = true;
+    if (items.isNotEmpty) {
+      _playAt(currentIndex.value);
+    }
+  }
+
+  Future<void> refreshFeed() async {
+    _recommendIdx = 0;
+    _hotPage = 0;
+    _hasMore = true;
+    _seen.clear();
+    final seed = this.seed;
+    // 预置到已见集合，随机列表里不会再出现当前这条
+    if (seed != null) _seen.add(seed.bvid);
+    state.value = LoadingState<void>.loading();
+    final res = await _fetch();
+    if (res case Error(:final errMsg)) {
+      // 首条就是当前视频，推荐流拉取失败也不影响继续播放
+      if (seed == null) {
+        state.value = Error(errMsg);
+        return;
+      }
+      items.assignAll([FollowFeedItem(video: seed)]);
+    } else {
+      items.assignAll([
+        if (seed != null) FollowFeedItem(video: seed),
+        ...(res as Success<List<FollowFeedItem>>).response,
+      ]);
+    }
+    state.value = const Success(null);
+    currentIndex.value = 0;
+    if (items.isEmpty) {
+      await player?.stop();
+    } else {
+      _playAt(0);
+    }
+  }
+
+  Future<void> loadMore() async {
+    if (!_hasMore || _isLoadingMore) return;
+    _isLoadingMore = true;
+    final res = await _fetch();
+    if (res case Success(:final response)) {
+      items.addAll(response);
+    }
+    _isLoadingMore = false;
+  }
+
+  /// 推荐流 + 热门流混合，去重后打乱，实现"从感兴趣的视频里随机播放"
+  Future<LoadingState<List<FollowFeedItem>>> _fetch() async {
+    final results = await Future.wait([
+      VideoHttp.rcmdVideoListApp(freshIdx: _recommendIdx),
+      VideoHttp.hotVideoList(pn: _hotPage + 1, ps: 20),
+    ]);
+
+    final recommend = results[0];
+    final hot = results[1];
+    if (recommend is Error && hot is Error) {
+      return Error(recommend.errMsg ?? '获取视频列表失败');
+    }
+
+    final videos = <FeedVideo>[];
+    if (recommend case Success<List<RcmdVideoItemAppModel>>(:final response)) {
+      _recommendIdx++;
+      for (final item in response) {
+        if (item.bvid == null || item.goto == 'bangumi') continue;
+        videos.add(FeedVideo.fromRecommend(item));
+      }
+    }
+    if (hot case Success<List<HotVideoItemModel>>(:final response)) {
+      _hotPage++;
+      for (final item in response) {
+        if (item.bvid == null) continue;
+        videos.add(FeedVideo.fromHot(item));
+      }
+    }
+
+    // 跨页去重 + 打乱
+    final fresh = videos.where((e) => _seen.add(e.bvid)).toList()..shuffle(Random());
+    _hasMore = fresh.isNotEmpty;
+    return Success(
+      fresh.map((e) => FollowFeedItem(video: e)).toList(growable: true),
+    );
+  }
+
+  void onPageChanged(int index) {
+    currentIndex.value = index;
+    _playAt(index);
+    if (index >= items.length - 3) {
+      loadMore();
+    }
+  }
+
+  Future<void> _playAt(int index) async {
+    final player = this.player;
+    if (player == null || index >= items.length) return;
+    final token = ++_playToken;
+    playError.value = null;
+    position.value = Duration.zero;
+    duration.value = Duration.zero;
+    videoSize.value = (0, 0);
+    await player.stop();
+
+    final item = items[index];
+    final err = await _resolve(item);
+    if (token != _playToken || isClosed) return;
+    if (err != null) {
+      playError.value = err;
+      return;
+    }
+    final source = item.source!;
+    String url = source.video;
+    // 与 PlPlayerController 相同：用 edl 把 DASH 的音视频流合并成一个媒体
+    if (source.audio case final audio?) {
+      url =
+          'edl://!no_chapters;%${url.length}%$url;'
+          '!new_stream;!no_chapters;%${audio.length}%$audio';
+    }
+    _userPaused = false;
+    await player.open(Media(url), play: _canAutoPlay);
+
+    // 第一条是进入前的视频，接着原进度继续播
+    if (index == 0 && !_startAtApplied) {
+      _startAtApplied = true;
+      final startAt = this.startAt;
+      if (startAt != null && startAt > Duration.zero) {
+        await player.seek(startAt);
+      }
+    }
+
+    // 顺手预取下一条的播放地址，翻页时更快起播
+    if (index + 1 < items.length) {
+      _resolve(items[index + 1]);
+    }
+  }
+
+  /// 获取 cid 与播放地址，失败时返回错误信息
+  Future<String?> _resolve(FollowFeedItem item) {
+    if (item.source != null) return Future.value();
+    return item._resolving ??= _doResolve(item).whenComplete(
+      () => item._resolving = null,
+    );
+  }
+
+  Future<String?> _doResolve(FollowFeedItem item) async {
+    if (item.cid == null) {
+      final page = await SearchHttp.ab2cWithDimension(bvid: item.bvid);
+      if (page == null) return '获取视频信息失败';
+      item
+        ..cid = page.cid
+        ..isVertical = page.dimension?.isVertical;
+    }
+    final res = await VideoHttp.videoUrl(
+      bvid: item.bvid,
+      cid: item.cid!,
+      qn: _maxQn,
+      tryLook: false,
+      videoType: VideoType.ugc,
+    );
+    switch (res) {
+      case Success(:final response):
+        final source = _pickSource(response);
+        if (source == null) return '没有可播放的视频流';
+        item.source = source;
+        return null;
+      case Error(:final errMsg):
+        return errMsg ?? '获取播放地址失败';
+      case Loading():
+        return '获取播放地址失败';
+    }
+  }
+
+  static ({String video, String? audio})? _pickSource(PlayUrlModel data) {
+    final dash = data.dash;
+    if (dash?.video case final videos? when videos.isNotEmpty) {
+      final candidates = videos.where((e) => e.quality.code <= _maxQn);
+      final pool = candidates.isEmpty ? videos : candidates;
+      final avc = pool.where((e) => e.codecid == _avcCodecId);
+      final video = (avc.isEmpty ? pool : avc).reduce(
+        (a, b) => a.quality.code >= b.quality.code ? a : b,
+      );
+      final audios = dash!.audio;
+      final audio = audios == null || audios.isEmpty
+          ? null
+          : audios.reduce((a, b) => a.id >= b.id ? a : b);
+      return (
+        video: VideoUtils.getCdnUrl(video.playUrls),
+        audio: audio == null
+            ? null
+            : VideoUtils.getCdnUrl(audio.playUrls, isAudio: true),
+      );
+    }
+    if (data.durl case final durl? when durl.isNotEmpty) {
+      return (video: VideoUtils.getCdnUrl(durl.first.playUrls), audio: null);
+    }
+    return null;
+  }
+
+  void togglePlay() {
+    _userPaused = isPlaying.value;
+    player?.playOrPause();
+  }
+
+  void seek(Duration to) => player?.seek(to);
+
+  @override
+  void onClose() {
+    _playToken++;
+    for (final e in _subscriptions ?? const <StreamSubscription>[]) {
+      e.cancel();
+    }
+    player?.dispose();
+    super.onClose();
+  }
+}

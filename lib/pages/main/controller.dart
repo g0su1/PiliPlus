@@ -227,13 +227,16 @@ class MainController extends GetxController
   void setNavBarConfig() {
     List<int>? navBarSort =
         (GStorage.setting.get(SettingBoxKey.navBarSort) as List?)?.fromCast();
-    late final List<NavigationBarType> navigationBars;
+    late List<NavigationBarType> navigationBars;
     if (navBarSort == null || navBarSort.isEmpty) {
       navigationBars = NavigationBarType.values;
     } else {
+      // 过滤旧版本保存的越界 index（如已移除的 followFeed=3），避免 elementAt 崩溃
       navigationBars = navBarSort
+          .where((i) => i >= 0 && i < NavigationBarType.values.length)
           .map(NavigationBarType.values.elementAt)
           .toList();
+      if (navigationBars.isEmpty) navigationBars = NavigationBarType.values;
     }
     this.navigationBars = navigationBars;
     final defPage = Pref.defaultHomePage;

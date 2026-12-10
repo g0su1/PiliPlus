@@ -29,6 +29,8 @@ import 'package:PiliPlus/pages/common/common_intro_controller.dart';
 import 'package:PiliPlus/pages/danmaku/danmaku_model.dart';
 import 'package:PiliPlus/pages/live_room/widgets/bottom_control.dart'
     as live_bottom;
+import 'package:PiliPlus/pages/follow_feed/controller.dart';
+import 'package:PiliPlus/pages/follow_feed/view.dart';
 import 'package:PiliPlus/pages/video/controller.dart';
 import 'package:PiliPlus/pages/video/introduction/pgc/controller.dart';
 import 'package:PiliPlus/pages/video/introduction/ugc/controller.dart';
@@ -842,6 +844,40 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
         },
       ),
 
+      /// 竖屏模式：第一条继续播放当前视频，上滑才是随机推荐
+      BottomControlType.verticalFeed => ComBtn(
+        width: widgetWidth,
+        height: 30,
+        tooltip: '竖屏模式',
+        icon: const Center(
+          child: Text(
+            '竖屏',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 12,
+              height: 1,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ),
+        onTap: () {
+          final detail = introController.videoDetail.value;
+          final bvid = detail.bvid;
+          if (bvid == null || bvid.isEmpty) return;
+          // 带着当前进度进入，第一条从原位置接着播
+          final position = Duration(
+            milliseconds: plPlayerController.position.value,
+          );
+          plPlayerController.pause();
+          Get.to(
+            () => FollowFeedPage(
+              startAt: position,
+              seed: FeedVideo.fromDetail(detail),
+            ),
+          );
+        },
+      ),
+
       /// 全屏
       BottomControlType.fullscreen => ComBtn(
         width: widgetWidth,
@@ -879,6 +915,9 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
       .subtitle,
       .speed,
       if (isNotFileSource && flag) .qa,
+      // 竖屏入口：仅 UGC 视频、非本地视频源、非桌面 PiP 显示
+      if (isNotFileSource && videoDetailController.isUgc && !plPlayerController.isDesktopPip)
+        .verticalFeed,
       if (!plPlayerController.isDesktopPip) .fullscreen,
     ];
     return PlayerBar(
