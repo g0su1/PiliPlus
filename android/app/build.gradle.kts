@@ -28,14 +28,19 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.example.piliplus"
+        // WorkBuddy: 改包名以便与原版共存(签名不变,Android 以包名区分应用)
+        applicationId = "com.example.piliplus.feed"
         minSdk = flutter.minSdkVersion
         targetSdk = 37
         versionCode = flutter.versionCode
         versionName = flutter.versionName
     }
 
-    packagingOptions.jniLibs.useLegacyPackaging = true
+    packagingOptions {
+        jniLibs.useLegacyPackaging = true
+        // WorkBuddy: 仅保留 arm64-v8a(骁龙 8E),裁剪冗余 ABI
+        excludes += listOf("lib/armeabi-v7a/**", "lib/x86/**", "lib/x86_64/**")
+    }
 
     val keyProperties = Properties().also {
         val properties = rootProject.file("key.properties")
