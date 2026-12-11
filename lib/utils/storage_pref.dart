@@ -801,6 +801,10 @@ abstract final class Pref {
   static bool get enableSponsorBlock =>
       _setting.get(SettingBoxKey.enableSponsorBlock, defaultValue: false);
 
+  /// 本地跳广：纯规则本地识别，结果并入空降助手
+  static bool get enableLocalSkip =>
+      _setting.get(SettingBoxKey.enableLocalSkip, defaultValue: true);
+
   static bool get enableHA =>
       _setting.get(SettingBoxKey.enableHA, defaultValue: true);
 

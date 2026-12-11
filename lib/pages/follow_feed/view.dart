@@ -1,4 +1,5 @@
 import 'package:PiliPlus/common/widgets/image/network_img_layer.dart';
+import 'package:PiliPlus/common/widgets/progress_bar/segment_progress_bar.dart';
 import 'package:PiliPlus/common/widgets/custom_icon.dart';
 import 'package:PiliPlus/common/widgets/route_aware_mixin.dart';
 import 'package:PiliPlus/common/widgets/loading_widget/http_error.dart';
@@ -701,26 +702,45 @@ class _FeedPage extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: SliderTheme(
-              data: const SliderThemeData(
-                trackHeight: 2,
-                thumbShape: RoundSliderThumbShape(enabledThumbRadius: 5),
-                overlayShape: RoundSliderOverlayShape(overlayRadius: 10),
-                activeTrackColor: Colors.white,
-                inactiveTrackColor: Colors.white24,
-                thumbColor: Colors.white,
-              ),
-              child: Slider(
-                value: max <= 0
-                    ? 0
-                    : pos.inMilliseconds.clamp(0, max).toDouble(),
-                max: max <= 0 ? 1 : max,
-                onChanged: max <= 0
-                    ? null
-                    : (v) => controller.seek(
-                        Duration(milliseconds: v.round()),
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                SliderTheme(
+                  data: const SliderThemeData(
+                    trackHeight: 2,
+                    thumbShape: RoundSliderThumbShape(enabledThumbRadius: 5),
+                    overlayShape: RoundSliderOverlayShape(overlayRadius: 10),
+                    activeTrackColor: Colors.white,
+                    inactiveTrackColor: Colors.white24,
+                    thumbColor: Colors.white,
+                  ),
+                  child: Slider(
+                    value: max <= 0
+                        ? 0
+                        : pos.inMilliseconds.clamp(0, max).toDouble(),
+                    max: max <= 0 ? 1 : max,
+                    onChanged: max <= 0
+                        ? null
+                        : (v) => controller.seek(
+                            Duration(milliseconds: v.round()),
+                          ),
+                  ),
+                ),
+                // 本地跳广识别到的广告段，在进度条对应位置染绿
+                Obx(() {
+                  final segments = controller.localSkipProgress;
+                  if (segments.isEmpty) return const SizedBox.shrink();
+                  return Positioned.fill(
+                    child: IgnorePointer(
+                      child: CustomPaint(
+                        painter: _LocalSkipMarkPainter(
+                          segments: [...segments],
+                        ),
                       ),
-              ),
+                    ),
+                  );
+                }),
+              ],
             ),
           ),
           Padding(
@@ -735,4 +755,42 @@ class _FeedPage extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 在竖屏进度条上画本地跳广的绿色区间。
+///
+/// 只负责画线，不参与布局、不吃手势，所以不会影响 Slider 本身的拖动。
+class _LocalSkipMarkPainter extends CustomPainter {
+  _LocalSkipMarkPainter({required this.segments});
+
+  final List<Segment> segments;
+
+  /// Slider 轨道两侧留给滑块的空白，对齐用
+  static const double _inset = 12;
+  static const double _lineHeight = 2.5;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final usable = size.width - _inset * 2;
+    if (usable <= 0) return;
+    final top = (size.height - _lineHeight) / 2;
+    const radius = Radius.circular(_lineHeight / 2);
+    for (final segment in segments) {
+      final left = _inset + segment.start.clamp(0.0, 1.0) * usable;
+      final right = _inset + segment.end.clamp(0.0, 1.0) * usable;
+      if (right - left < 1) continue;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTRB(left, top, right, top + _lineHeight),
+          radius,
+        ),
+        Paint()..color = segment.color,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_LocalSkipMarkPainter oldDelegate) =>
+      oldDelegate.segments.length != segments.length ||
+      !identical(oldDelegate.segments, segments);
 }

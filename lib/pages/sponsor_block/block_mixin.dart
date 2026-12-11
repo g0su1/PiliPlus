@@ -9,6 +9,7 @@ import 'package:PiliPlus/models/common/sponsor_block/segment_model.dart';
 import 'package:PiliPlus/models/common/sponsor_block/segment_type.dart';
 import 'package:PiliPlus/models/common/sponsor_block/skip_type.dart';
 import 'package:PiliPlus/models_new/sponsor_block/segment_item.dart';
+import 'package:PiliPlus/services/local_sponsor/local_sponsor_detector.dart';
 import 'package:PiliPlus/utils/duration_utils.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:easy_debounce/easy_throttle.dart';
@@ -24,6 +25,9 @@ mixin BlockConfigMixin {
   late final enablePgcSkip = pgcSkipType != SkipType.disable;
   late final enableSponsorBlock = Pref.enableSponsorBlock;
   late final enableBlock = enableSponsorBlock || enablePgcSkip;
+
+  /// 本地跳广开关。与空降助手彼此独立，但共用同一份进度条数据。
+  late final enableLocalSkip = Pref.enableLocalSkip;
   late final blockColor = Pref.blockColor;
   late final blockLimit = Pref.blockLimit * 1000;
   late final blockSettings = Pref.blockSettings;
@@ -181,6 +185,54 @@ mixin BlockMixin on GetxController {
     }
   }
 
+  /// 把本地规则识别出的广告片段并入空降助手。
+  ///
+  /// 落进的是 [handleSBData] 用的同一份 [_segmentList] 与 [segmentProgressList]，
+  /// 所以跳过判定、进度条染色、跳过 toast 全部复用空降助手既有逻辑，
+  /// 不再另写一套计时器和绘制层。
+  void handleLocalData(List<LocalSkipSegment> segments) {
+    if (isClosed || segments.isEmpty) return;
+    final total = timeLength;
+    if (total == null || total <= 0) return;
+
+    final added = <SegmentModel>[];
+    for (final seg in segments) {
+      final start = math.max(0, seg.startMs);
+      final end = math.min(seg.endMs, total);
+      // 太短的片段跳过没有意义，还会让进度条上出现一堆碎块
+      if (end - start < 3000) continue;
+      // 服务器片段已经覆盖的位置不再重复添加
+      if (_segmentList.any(
+        (e) => e.segment.$1 <= start && start < e.segment.$2,
+      )) {
+        continue;
+      }
+      final model = SegmentModel(
+        // 前缀用于区分来源，避免被当成服务器片段做数据上报
+        uuid: 'local:${seg.startMs}',
+        segmentType: SegmentType.sponsor,
+        segment: (start, end),
+        skipType: SkipType.alwaysSkip,
+      );
+      _segmentList.add(model);
+      added.add(model);
+    }
+    if (added.isEmpty) return;
+
+    segmentProgressList.addAll(
+      added.map(
+        (e) => Segment(
+          start: (e.segment.$1 / total).clamp(0.0, 1.0),
+          end: (e.segment.$2 / total).clamp(0.0, 1.0),
+          color: blockConfig._getColor(e.segmentType),
+        ),
+      ),
+    );
+    _segmentList.sort();
+
+    if (_blockListener == null) initSkip();
+  }
+
   void onAddItem(Object item) {
     if (listData.contains(item)) return;
     listData.insert(0, item);
@@ -227,7 +279,8 @@ mixin BlockMixin on GetxController {
     if (autoPlay && Pref.blockToast) {
       _showBlockToast('已跳过${item.segmentType.shortTitle}片段');
     }
-    if (isBlock && Pref.blockTrack) {
+    // 本地识别出来的片段没有服务器记录的 uuid，不上报观看数据
+    if (isBlock && Pref.blockTrack && !item.uuid.startsWith('local:')) {
       SponsorBlock.viewedVideoSponsorTime(item.uuid);
     }
   }
@@ -479,9 +532,8 @@ mixin BlockMixin on GetxController {
   @override
   void onClose() {
     _stopSkipTimer();
-    if (blockConfig.enableBlock) {
-      resetBlock();
-    }
+    // 本地跳广不依赖空降助手开关，这里统一清理
+    resetBlock();
     super.onClose();
   }
 }

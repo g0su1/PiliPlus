@@ -61,6 +61,13 @@ List<SettingsModel> get extraSettings => [
       defaultVal: Pref.enableDocProvider,
       onChanged: AndroidHelper.updateDocProvider,
     ),
+  const SwitchModel(
+    title: '本地跳广',
+    subtitle: '纯规则本地识别广告片段，结果并入空降助手自动跳过',
+    leading: Icon(CustomIcons.shield_play_arrow),
+    setKey: SettingBoxKey.enableLocalSkip,
+    defaultVal: true,
+  ),
   SplitModel(
     normalModel: const NormalModel.split(
       title: '空降助手',

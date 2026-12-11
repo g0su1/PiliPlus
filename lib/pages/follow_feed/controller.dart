@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:PiliPlus/common/widgets/local_skip_tip.dart';
+import 'package:PiliPlus/common/widgets/progress_bar/segment_progress_bar.dart';
 import 'package:PiliPlus/http/browser_ua.dart';
 import 'package:PiliPlus/http/constants.dart';
 import 'package:PiliPlus/http/loading_state.dart';
@@ -18,6 +20,8 @@ import 'package:PiliPlus/pages/video/introduction/ugc/widgets/triple_mixin.dart'
 import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/danmaku_setting_sheet.dart';
 import 'package:PiliPlus/services/service_locator.dart';
+import 'package:PiliPlus/services/local_sponsor/local_sponsor_detector.dart';
+import 'package:PiliPlus/services/local_sponsor/local_sponsor_service.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/danmaku_utils.dart';
 import 'package:PiliPlus/utils/duration_utils.dart';
@@ -29,6 +33,7 @@ import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/video_utils.dart';
 import 'package:get/get.dart';
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:material_ui/material_ui.dart';
@@ -176,6 +181,16 @@ class FollowFeedController extends GetxController
   final Rx<Duration> position = Duration.zero.obs;
   final Rx<Duration> duration = Duration.zero.obs;
 
+  /// 本地跳广：当前这条识别出的广告片段（跳过判定用）
+  List<LocalSkipSegment> _localSegments = const <LocalSkipSegment>[];
+
+  /// 本地跳广：进度条上要染绿的比例区间
+  final RxList<Segment> localSkipProgress = <Segment>[].obs;
+
+  /// 换条视频就 +1，异步结果回来时对不上说明已经翻页，直接丢掉免得串台
+  int _localSkipToken = 0;
+  int _lastLocalSkipMs = -1;
+
   /// 当前视频的像素尺寸，用来判断是不是横屏视频
   final Rx<(int, int)> videoSize = (0, 0).obs;
   bool get isLandscapeVideo => videoSize.value.$1 > videoSize.value.$2;
@@ -317,9 +332,13 @@ class FollowFeedController extends GetxController
         position.value = e;
         // 关掉弹幕就不驱动，省掉按段拉取的请求
         if (dmEnabled.value) dm?.onPosition(e);
+        _checkLocalSkip(e);
         _reportPlaybackState();
       }),
-      player.stream.duration.listen((e) => duration.value = e),
+      player.stream.duration.listen((e) {
+        duration.value = e;
+        _refreshLocalProgress();
+      }),
       player.stream.size.listen((e) => videoSize.value = e),
     ];
     this.player = player;
@@ -597,6 +616,69 @@ class FollowFeedController extends GetxController
     return Duration(milliseconds: resumeMs);
   }
 
+  /// 本地纯规则识别当前这条视频的广告片段。
+  ///
+  /// 识别只是把数据算出来，跳过行为由 [_checkLocalSkip] 在播放位置回调里完成，
+  /// 与视频页那边复用同一套 [LocalSponsorService] 与 [LocalSkipTip]。
+  void _queryLocalSkip(int index) {
+    final token = ++_localSkipToken;
+    _localSegments = const <LocalSkipSegment>[];
+    localSkipProgress.clear();
+    if (!Pref.enableLocalSkip) return;
+    final item = items[index];
+    final cid = item.cid;
+    if (cid == null || cid <= 0) return;
+
+    LocalSponsorService.resolve(
+      bvid: item.bvid,
+      cid: cid,
+      // 竖屏流拿不到 aid，评论那一路数据缺失，其余几路照常
+      aid: 0,
+      durationSec: (item.totalMs ?? 0) / 1000,
+      withAi: Accounts.main.isLogin,
+      // 竖屏切换频繁，弹幕只取最像的两段，省带宽
+      maxDanmakuSegments: 2,
+    ).then((segments) {
+      if (isClosed || token != _localSkipToken || segments.isEmpty) return;
+      _localSegments = segments;
+      _refreshLocalProgress();
+      LocalSkipTip.show(segments);
+    }).catchError((Object e) {
+      if (kDebugMode) debugPrint('local skip failed: $e');
+    });
+  }
+
+  void _refreshLocalProgress() {
+    final total = duration.value.inMilliseconds;
+    if (total <= 0 || _localSegments.isEmpty) {
+      localSkipProgress.clear();
+      return;
+    }
+    localSkipProgress.assignAll(
+      _localSegments.map(
+        (e) => Segment(
+          start: (e.startMs / total).clamp(0.0, 1.0),
+          end: (e.endMs / total).clamp(0.0, 1.0),
+          color: const Color(0xFF00D400),
+        ),
+      ),
+    );
+  }
+
+  /// 播放位置进入广告片段就跳过，语义上等同于空降助手的「总是跳过」
+  void _checkLocalSkip(Duration pos) {
+    if (_localSegments.isEmpty) return;
+    final ms = pos.inMilliseconds;
+    if (ms == _lastLocalSkipMs) return;
+    _lastLocalSkipMs = ms;
+    for (final seg in _localSegments) {
+      if (ms >= seg.startMs && ms < seg.endMs - 400) {
+        player?.seek(Duration(milliseconds: seg.endMs));
+        break;
+      }
+    }
+  }
+
   Future<void> _playAt(int index) async {
     final player = this.player;
     if (player == null || index >= items.length) return;
@@ -647,6 +729,8 @@ class FollowFeedController extends GetxController
     await player.open(Media(url, start: start), play: _canAutoPlay);
     // 弹幕跟着这一条一起换，从实际起播位置所在分段开始拉
     _attachDanmaku(index, start);
+    // 本地跳广：换条视频就重新识别一次
+    _queryLocalSkip(index);
 
     // 顺手预取后面两条的播放地址：地址在手时切页只需 open，
     // 解析耗时被吃掉，切换时的空档和音频抖动都会小很多

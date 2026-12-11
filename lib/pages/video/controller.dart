@@ -5,6 +5,7 @@ import 'dart:math' show min;
 import 'dart:ui';
 
 import 'package:PiliPlus/common/style.dart';
+import 'package:PiliPlus/common/widgets/local_skip_tip.dart';
 import 'package:PiliPlus/common/widgets/pair.dart';
 import 'package:PiliPlus/common/widgets/progress_bar/segment_progress_bar.dart';
 import 'package:PiliPlus/common/widgets/scaffold/mini_scaffold.dart';
@@ -34,6 +35,7 @@ import 'package:PiliPlus/models_new/video/video_detail/data.dart';
 import 'package:PiliPlus/models_new/video/video_detail/episode.dart' as ugc;
 import 'package:PiliPlus/models_new/video/video_pbp/data.dart';
 import 'package:PiliPlus/models_new/video/video_play_info/subtitle.dart';
+import 'package:PiliPlus/models_new/video/video_play_info/view_point.dart';
 import 'package:PiliPlus/models_new/video/video_stein_edgeinfo/data.dart';
 import 'package:PiliPlus/pages/audio/view.dart';
 import 'package:PiliPlus/pages/common/publish/publish_route.dart';
@@ -52,6 +54,7 @@ import 'package:PiliPlus/plugin/pl_player/models/data_source.dart';
 import 'package:PiliPlus/plugin/pl_player/models/heart_beat_type.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
 import 'package:PiliPlus/services/download/download_service.dart';
+import 'package:PiliPlus/services/local_sponsor/local_sponsor_service.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/connectivity_utils.dart';
 import 'package:PiliPlus/utils/extension/nested_scroll_ext.dart';
@@ -799,7 +802,7 @@ class VideoDetailController extends GetxController
 
     if (isClosed) return;
 
-    if (plPlayerController.enableBlock) {
+    if (plPlayerController.enableBlock || Pref.enableLocalSkip) {
       initSkip();
     }
 
@@ -1235,7 +1238,46 @@ class VideoDetailController extends GetxController
           res.toast();
         }
       }
+
+      // 本地跳广：章节/字幕这里刚好都拿到了，顺手交给检测器
+      queryLocalSkip(
+        chapters: response.viewPoints,
+        subtitles: response.subtitle?.subtitles,
+      );
     }
+  }
+
+  /// 本地识别请求的 key，同一个分级没必要重复跑一遍规则
+  String? _localSkipKey;
+
+  /// 本地纯规则识别广告片段，结果直接并入空降助手（[handleLocalData]）。
+  ///
+  /// 与空降助手开关解耦：服务器没数据、没开空降助手也照样能用，
+  /// 但跳过本身走的是空降助手那套已验证的逻辑。
+  void queryLocalSkip({List<ViewPoint>? chapters, List<Subtitle>? subtitles}) {
+    if (!Pref.enableLocalSkip || isFileSource) return;
+    final key = '$bvid/${cid.value}';
+    if (_localSkipKey == key) return;
+    _localSkipKey = key;
+
+    LocalSponsorService.resolve(
+      bvid: bvid,
+      cid: cid.value,
+      aid: aid,
+      durationSec: (data.timeLength ?? 0) / 1000,
+      chapters: chapters,
+      subtitles: subtitles,
+      withAi: Accounts.main.isLogin,
+      maxDanmakuSegments: 2,
+    ).then((segments) {
+      if (isClosed || segments.isEmpty) return;
+      // key 已经被别的分级改掉说明用户切了 P，这份结果直接丢掉
+      if (_localSkipKey != key) return;
+      handleLocalData(segments);
+      LocalSkipTip.show(segments);
+    }).catchError((Object e, StackTrace s) {
+      if (kDebugMode) debugPrint('local skip failed: $e\n$s');
+    });
   }
 
   Future<void> _setSubtitle(List<Subtitle> sub) async {

@@ -1795,7 +1795,8 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
                           thumbRadius: 2.5,
                         ),
                       ),
-                      if (plPlayerController.enableBlock &&
+                      if ((plPlayerController.enableBlock ||
+                              plPlayerController.enableLocalSkip) &&
                           videoDetailController.segmentProgressList.isNotEmpty)
                         Positioned(
                           left: 0,
