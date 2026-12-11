@@ -12,6 +12,7 @@ import 'package:PiliPlus/utils/num_utils.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:get/get.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
@@ -114,6 +115,64 @@ class _FollowFeedPageState extends State<FollowFeedPage>
     await _controller.refreshFeed();
   }
 
+  /// 右侧按钮列，第二个参数只用来建立 Obx 依赖（计数不是 Rx）
+  Widget _buildSideBar(BuildContext context, int _) {
+    final stat = _controller.currentItem?.stat;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _ActionBtn(
+          tooltip: '点赞（长按三连）',
+          icon: FontAwesomeIcons.thumbsUp,
+          activeIcon: FontAwesomeIcons.solidThumbsUp,
+          active: _controller.hasLike.value,
+          label: stat == null ? null : NumUtils.numFormat(stat.like),
+          onTap: _controller.actionLikeVideo,
+          onLongPress: _controller.actionTriple,
+        ),
+        const SizedBox(height: 14),
+        _ActionBtn(
+          tooltip: '投币',
+          icon: FontAwesomeIcons.b,
+          active: _controller.hasCoin,
+          label: stat == null ? null : NumUtils.numFormat(stat.coin),
+          onTap: _controller.actionCoinVideo,
+        ),
+        const SizedBox(height: 14),
+        _ActionBtn(
+          tooltip: '收藏',
+          icon: FontAwesomeIcons.star,
+          activeIcon: FontAwesomeIcons.solidStar,
+          active: _controller.hasFav.value,
+          label: stat == null ? null : NumUtils.numFormat(stat.favorite),
+          onTap: () => _controller.showFavBottomSheet(context),
+          onLongPress: () =>
+              _controller.showFavBottomSheet(context, isLongPress: true),
+        ),
+        const SizedBox(height: 14),
+        _SideBtn(
+          tooltip: '弹幕',
+          onTap: _controller.toggleDanmaku,
+          icon: Obx(
+            () => Icon(
+              _controller.dmEnabled.value
+                  ? CustomIcons.dm_on
+                  : CustomIcons.dm_off,
+              size: 24,
+              color: _controller.dmEnabled.value ? Colors.white : Colors.white70,
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        _SideBtn(
+          tooltip: '弹幕设置',
+          onTap: () => _controller.showDanmakuSetting(context),
+          icon: const Icon(CustomIcons.dm_settings, size: 24, color: Colors.white),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
@@ -140,68 +199,54 @@ class _FollowFeedPageState extends State<FollowFeedPage>
               );
             }),
           ),
+          // 右侧竖排：点赞/投币/收藏在上，弹幕开关与设置在下方
           Positioned(
             right: 10,
             bottom: padding.bottom + 96,
-            child: Column(
-              children: [
-                _SideBtn(
-                  tooltip: '弹幕',
-                  onTap: _controller.toggleDanmaku,
-                  icon: Obx(
-                    () => Icon(
-                      _controller.dmEnabled.value
-                          ? CustomIcons.dm_on
-                          : CustomIcons.dm_off,
-                      size: 24,
-                      color: _controller.dmEnabled.value
-                          ? Colors.white
-                          : Colors.white70,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                _SideBtn(
-                  tooltip: '弹幕设置',
-                  onTap: () => _controller.showDanmakuSetting(context),
-                  icon: const Icon(
-                    CustomIcons.dm_settings,
-                    size: 24,
-                    color: Colors.white,
-                  ),
-                ),
-              ],
-            ),
+            child: Obx(() {
+              if (!_controller.uiVisible.value) {
+                return const SizedBox.shrink();
+              }
+              // 计数字段不是 Rx，把信号读进来让它在操作后跟着刷新
+              return _buildSideBar(context, _controller.statTicket.value);
+            }),
           ),
           Positioned(
             top: padding.top,
             left: 4,
             right: 4,
-            child: Row(
-              children: [
-                IconButton(
-                  tooltip: '返回',
-                  onPressed: Get.back,
-                  icon: const Icon(Icons.arrow_back, color: Colors.white),
-                ),
-                const Expanded(
-                  child: Text(
-                    '推荐',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 17,
-                      fontWeight: FontWeight.w600,
-                      shadows: _textShadow,
-                    ),
-                  ),
-                ),
-                IconButton(
-                  tooltip: '刷新',
-                  onPressed: _onRefresh,
-                  icon: const Icon(Icons.refresh, color: Colors.white),
-                ),
-              ],
+            child: Obx(
+              () => _controller.uiVisible.value
+                  ? Row(
+                      children: [
+                        IconButton(
+                          tooltip: '返回',
+                          onPressed: Get.back,
+                          icon: const Icon(
+                            Icons.arrow_back,
+                            color: Colors.white,
+                          ),
+                        ),
+                        const Expanded(
+                          child: Text(
+                            '推荐',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 17,
+                              fontWeight: FontWeight.w600,
+                              shadows: _textShadow,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: '刷新',
+                          onPressed: _onRefresh,
+                          icon: const Icon(Icons.refresh, color: Colors.white),
+                        ),
+                      ],
+                    )
+                  : const SizedBox.shrink(),
             ),
           ),
         ],
@@ -267,6 +312,74 @@ class _SideBtn extends StatelessWidget {
   }
 }
 
+/// 右侧互动按钮：圆形底 + 图标，下面跟一个计数，选中态换实心图标并变粉
+class _ActionBtn extends StatelessWidget {
+  const _ActionBtn({
+    required this.tooltip,
+    required this.icon,
+    required this.onTap,
+    this.activeIcon,
+    this.active = false,
+    this.label,
+    this.onLongPress,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final IconData? activeIcon;
+  final bool active;
+  final String? label;
+  final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+
+  /// 选中态用 B 站粉，和正常模式的高亮观感一致
+  static const _activeColor = Color(0xFFFB7299);
+
+  @override
+  Widget build(BuildContext context) {
+    final color = active ? _activeColor : Colors.white;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Tooltip(
+          message: tooltip,
+          child: Material(
+            color: Colors.black38,
+            shape: const CircleBorder(),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: onTap,
+              onLongPress: onLongPress,
+              child: SizedBox.square(
+                dimension: 44,
+                child: Center(
+                  child: Icon(
+                    active ? (activeIcon ?? icon) : icon,
+                    size: 22,
+                    color: color,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        if (label case final text?)
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Text(
+              text,
+              style: TextStyle(
+                color: color,
+                fontSize: 11,
+                shadows: _textShadow,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
 class _ErrorView extends StatelessWidget {
   const _ErrorView({required this.message, required this.onRetry});
 
@@ -324,9 +437,11 @@ class _FeedPage extends StatelessWidget {
     final video = item.video;
     final bottom = MediaQuery.paddingOf(context).bottom;
     return GestureDetector(
-      // 单击不响应（只吞掉事件，避免误触），双击才暂停/播放；
-      // 不注册 onTap，双击不必等 tap 超时，响应更跟手
       behavior: HitTestBehavior.opaque,
+      // 单击隐藏/显示界面元素（画面本身不缩放不位移），双击暂停/播放。
+      // 两者同时注册时单击要等双击超时才触发，这是为了不丢双击暂停；
+      // 按钮自己会消费点击，点按钮不会把界面收起来。
+      onTap: controller.toggleUi,
       onDoubleTap: controller.togglePlay,
       // 长按 2 倍速，松手恢复
       onLongPressStart: (_) => controller.startBoost(),
@@ -440,7 +555,8 @@ class _FeedPage extends StatelessWidget {
               children: [
                 Obx(() {
                   if (controller.currentIndex.value != index ||
-                      !controller.isLandscapeVideo) {
+                      !controller.isLandscapeVideo ||
+                      !controller.uiVisible.value) {
                     return const SizedBox.shrink();
                   }
                   final (w, h) = controller.videoSize.value;
@@ -467,34 +583,46 @@ class _FeedPage extends StatelessWidget {
               ],
             ),
           ),
-          const Positioned(
+          Positioned(
             left: 0,
             right: 0,
             bottom: 0,
             height: 260,
-            child: IgnorePointer(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [Colors.transparent, Colors.black87],
-                  ),
-                ),
-              ),
+            child: Obx(
+              () => controller.uiVisible.value
+                  ? const IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [Colors.transparent, Colors.black87],
+                          ),
+                        ),
+                      ),
+                    )
+                  : const SizedBox.shrink(),
             ),
           ),
           Positioned(
             left: 16,
             right: 16,
             bottom: bottom + 28,
-            child: _buildInfo(item),
+            child: Obx(
+              () => controller.uiVisible.value
+                  ? _buildInfo(item)
+                  : const SizedBox.shrink(),
+            ),
           ),
           Positioned(
             left: 0,
             right: 0,
             bottom: bottom,
-            child: Obx(() => _buildProgress(controller.currentIndex.value)),
+            child: Obx(
+              () => controller.uiVisible.value
+                  ? _buildProgress(controller.currentIndex.value)
+                  : const SizedBox.shrink(),
+            ),
           ),
         ],
       ),

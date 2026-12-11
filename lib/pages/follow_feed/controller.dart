@@ -11,12 +11,18 @@ import 'package:PiliPlus/models/home/rcmd/result.dart';
 import 'package:PiliPlus/models/model_hot_video_item.dart';
 import 'package:PiliPlus/models/video/play/url.dart';
 import 'package:PiliPlus/models_new/video/video_detail/data.dart';
+import 'package:PiliPlus/models_new/video/video_detail/stat_detail.dart';
+import 'package:PiliPlus/pages/common/common_intro_controller.dart';
 import 'package:PiliPlus/pages/follow_feed/danmaku.dart';
+import 'package:PiliPlus/pages/video/introduction/ugc/widgets/triple_mixin.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/danmaku_setting_sheet.dart';
 import 'package:PiliPlus/services/service_locator.dart';
+import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/danmaku_utils.dart';
 import 'package:PiliPlus/utils/duration_utils.dart';
+import 'package:PiliPlus/utils/global_data.dart';
+import 'package:PiliPlus/utils/id_utils.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
@@ -24,6 +30,7 @@ import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/video_utils.dart';
 import 'package:get/get.dart';
 import 'package:flutter/services.dart' show HapticFeedback;
+import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -116,9 +123,24 @@ class FollowFeedItem {
   /// 解析好的播放地址，翻到该页前预取
   ({String video, String? audio})? source;
   Future<String?>? _resolving;
+
+  /// 稿件统计（点赞/投币/收藏数），进到这一条时拉取一次
+  StatDetail? stat;
+
+  /// 版权类型：2 为转载，转载稿只能投一个币
+  int? copyright;
+
+  /// 本条的互动状态，翻走再回来不用重新查
+  bool? liked;
+  int? coinCount;
+  bool? faved;
+
+  /// 互动状态是否已经从服务端拉过
+  bool interactionLoaded = false;
 }
 
-class FollowFeedController extends GetxController {
+class FollowFeedController extends GetxController
+    with GetSingleTickerProviderStateMixin, TripleMixin, FavMixin {
   FollowFeedController({this.seed, this.startAt});
 
   /// 进入竖屏流前正在播放的视频，固定作为第一条，继续播放而不是换视频
@@ -611,6 +633,9 @@ class FollowFeedController extends GetxController {
     }
     _userPaused = false;
     _playingIndex = index;
+    // 互动状态跟着换成这一条，统计数字异步补齐，不挡起播
+    _applyInteraction(item);
+    _loadInteraction(item);
     _showInNotification(index);
     final start = _startFor(index);
     // 清空上一条的进度显示放在 open 之后由流事件填，这里只重置画面状态
@@ -701,6 +726,167 @@ class FollowFeedController extends GetxController {
   }
 
   void seek(Duration to) => player?.seek(to);
+
+  // ── 互动：点赞 / 投币 / 收藏 ──────────────────────────────
+  //
+  // 操作与状态都复用正常模式的 TripleMixin / FavMixin，
+  // 连收藏夹选择面板、投币面板都是同一套页面，
+  // 这里只多一层「把当前这一条的缓存状态同步到 UI 用的 Rx」的逻辑。
+
+  /// 界面元素（按钮、文字、进度条）是否显示；画面本身不缩放不位移
+  final RxBool uiVisible = true.obs;
+
+  void toggleUi() {
+    uiVisible.value = !uiVisible.value;
+  }
+
+  /// item 上的计数字段不是 Rx，操作完换一下这个信号让界面重读
+  final RxInt statTicket = 0.obs;
+
+  /// 当前正在播的那一条，供界面读统计数字
+  FollowFeedItem? get currentItem {
+    final index = currentIndex.value;
+    return index >= 0 && index < items.length ? items[index] : null;
+  }
+
+  @override
+  bool get isLogin => Accounts.main.isLogin;
+
+  @override
+  int get copyright => currentItem?.copyright ?? 1;
+
+  @override
+  (Object, int) get getFavRidType {
+    final item = currentItem;
+    return (item == null ? 0 : IdUtils.bv2av(item.bvid), 2);
+  }
+
+  /// 当前这一条的统计，供 FavMixin 的收藏计数更新
+  StatDetail? getStat() => currentItem?.stat;
+
+  @override
+  void updateFavCount(int count) {
+    if (currentItem?.stat case final stat?) stat.favorite += count;
+  }
+
+  /// hasLike / coinNum / hasFav 是 controller 级单例，切页要换成当前条的值
+  void _applyInteraction(FollowFeedItem item) {
+    hasLike.value = item.liked ?? false;
+    coinNum.value = item.coinCount ?? 0;
+    hasFav.value = item.faved ?? false;
+  }
+
+  /// 拉这一条的统计数字与互动状态，结果缓存到 item
+  Future<void> _loadInteraction(FollowFeedItem item) async {
+    if (item.stat == null) {
+      if (await VideoHttp.videoIntro(bvid: item.bvid)
+          case Success(:final response)) {
+        if (isClosed) return;
+        item
+          ..stat = response.stat
+          ..copyright = response.copyright;
+        statTicket.value++;
+      }
+    }
+    if (item.interactionLoaded || !isLogin || isClosed) return;
+    if (await VideoHttp.videoRelation(bvid: item.bvid)
+        case Success(:final response)) {
+      if (isClosed) return;
+      item
+        ..liked = response.like ?? false
+        ..coinCount = (response.coin ?? 0).toInt()
+        ..faved = response.favorite ?? false
+        ..interactionLoaded = true;
+      // 期间可能已经翻到别的条目，只同步还是当前条的情况
+      if (identical(currentItem, item)) _applyInteraction(item);
+      statTicket.value++;
+    }
+  }
+
+  @override
+  Future<void> actionLikeVideo() async {
+    final item = currentItem;
+    if (item == null) return;
+    if (!isLogin) {
+      SmartDialog.showToast('账号未登录');
+      return;
+    }
+    final newVal = !hasLike.value;
+    final res = await VideoHttp.likeVideo(bvid: item.bvid, type: newVal);
+    if (res case Success(:final response)) {
+      SmartDialog.showToast(newVal ? response : '取消赞');
+      item.liked = newVal;
+      hasLike.value = newVal;
+      if (item.stat case final stat?) stat.like += newVal ? 1 : -1;
+      statTicket.value++;
+    } else {
+      res.toast();
+    }
+  }
+
+  @override
+  Future<void> onPayCoin(int coin, bool coinWithLike) async {
+    final item = currentItem;
+    if (item == null) return;
+    final res = await VideoHttp.coinVideo(
+      bvid: item.bvid,
+      multiply: coin,
+      selectLike: coinWithLike ? 1 : 0,
+    );
+    if (res.isSuccess) {
+      SmartDialog.showToast('投币成功');
+      coinNum.value += coin;
+      item.coinCount = coinNum.value.toInt();
+      GlobalData().afterCoin(coin);
+      if (item.stat case final stat?) stat.coin += coin;
+      if (coinWithLike && !hasLike.value) {
+        hasLike.value = true;
+        item.liked = true;
+        if (item.stat case final stat?) stat.like++;
+      }
+      statTicket.value++;
+    } else {
+      res.toast();
+    }
+  }
+
+  @override
+  Future<void> actionTriple() async {
+    final item = currentItem;
+    if (item == null) return;
+    if (!isLogin) {
+      SmartDialog.showToast('账号未登录');
+      return;
+    }
+    if (hasLike.value && hasCoin && hasFav.value) {
+      SmartDialog.showToast('已三连');
+      return;
+    }
+    final res = await VideoHttp.ugcTriple(bvid: item.bvid);
+    if (res case Success(:final response)) {
+      final stat = item.stat;
+      if (response.like == true && !hasLike.value) {
+        hasLike.value = true;
+        item.liked = true;
+        stat?.like++;
+      }
+      if (response.coin == true && !hasCoin) {
+        coinNum.value = 2;
+        item.coinCount = 2;
+        GlobalData().afterCoin(2);
+        stat?.coin += 2;
+      }
+      if (response.fav == true && !hasFav.value) {
+        hasFav.value = true;
+        item.faved = true;
+        stat?.favorite++;
+      }
+      statTicket.value++;
+      SmartDialog.showToast(hasCoin ? '三连成功' : '投币失败');
+    } else {
+      res.toast();
+    }
+  }
 
   /// 长按加速的倍速
   static const double boostRate = 2.0;
