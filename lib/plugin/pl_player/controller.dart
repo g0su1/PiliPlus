@@ -67,7 +67,7 @@ import 'package:native_device_orientation/native_device_orientation.dart';
 import 'package:nativeapi/nativeapi.dart' as nativeapi show Size, Rectangle;
 import 'package:path/path.dart' as path;
 import 'package:screen_brightness_platform_interface/screen_brightness_platform_interface.dart';
-import 'package:wakelock_plus/wakelock_plus.dart';
+import 'package:PiliPlus/utils/screen_keep_on.dart';
 import 'package:window_manager/window_manager.dart';
 
 typedef PlayCallback = Future<void>? Function();
@@ -78,6 +78,11 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   VideoController? _videoController;
 
   static PlPlayerController? _instance;
+
+  /// 屏幕常亮的持有者标识：同一时刻可能存在多个控制器实例，
+  /// 带上实例 id 才不会互相释放掉对方的常亮请求
+  late final String _wakeLockHolder =
+      'pl_player:${identityHashCode(this)}';
 
   PlayerStatus playerStatus = .paused;
 
@@ -1007,7 +1012,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }
 
   void _stopWakeLock() {
-    WakelockPlus.disable();
+    ScreenKeepOn.release(_wakeLockHolder);
     _updatePlaybackState(debugLabel: 'onVideoPaused');
   }
 
@@ -1034,7 +1039,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
           playerStatus = .playing;
           _stopWakeLockTimer();
           _updatePlaybackState();
-          WakelockPlus.enable();
+          ScreenKeepOn.acquire(_wakeLockHolder);
 
           if (_isAutoEnterPip) {
             if (_isCurrVideoPage) {
@@ -1690,7 +1695,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     _positionListeners.clear();
     _statusListeners.clear();
     _stopWakeLockTimer();
-    WakelockPlus.disable();
+    ScreenKeepOn.release(_wakeLockHolder);
     if (kDebugMode) {
       debugPrint('dispose player');
     }

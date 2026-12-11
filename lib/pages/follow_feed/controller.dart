@@ -28,6 +28,7 @@ import 'package:PiliPlus/utils/duration_utils.dart';
 import 'package:PiliPlus/utils/global_data.dart';
 import 'package:PiliPlus/utils/id_utils.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
+import 'package:PiliPlus/utils/screen_keep_on.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
@@ -266,6 +267,9 @@ class FollowFeedController extends GetxController
   /// 竖屏流在系统通知里的媒体 id
   static const String _feedTag = 'follow_feed';
 
+  /// 屏幕常亮的持有者标识（竖屏页同时只存在一个控制器）
+  static const String _feedWakeLockHolder = 'follow_feed';
+
   /// 暂停播放的原因：被别的页面盖住、app 进入后台
   final Set<String> _blockers = {};
 
@@ -326,6 +330,14 @@ class FollowFeedController extends GetxController
       player.stream.playing.listen((e) {
         isPlaying.value = e;
         dm?.setPlaying(e);
+        // 播放期间保持屏幕常亮。系统息屏是先降亮度再锁屏，
+        // 拿到 KEEP_SCREEN_ON 后这两个动作都不会发生；
+        // 暂停、被别的页面盖住或退出时立刻释放，避免白耗电
+        if (e) {
+          ScreenKeepOn.acquire(_feedWakeLockHolder);
+        } else {
+          ScreenKeepOn.release(_feedWakeLockHolder);
+        }
         _reportPlaybackState();
       }),
       player.stream.position.listen((e) {
@@ -1030,6 +1042,8 @@ class FollowFeedController extends GetxController
     for (final e in _subscriptions ?? const <StreamSubscription>[]) {
       e.cancel();
     }
+    // 页面退出后没人再需要竖屏流的常亮，显式释放一次兜底
+    ScreenKeepOn.release(_feedWakeLockHolder);
     player?.dispose();
     // 释放自己的音源之后再把进度交给视频页，避免两个播放器短暂同时出声
     if (index >= 0 && index < items.length && pos > Duration.zero) {
