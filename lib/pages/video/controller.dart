@@ -811,6 +811,10 @@ class VideoDetailController extends GetxController
         _queryPlayInfo();
       }
 
+      // 本地跳广：入口放在这里而不是 _queryPlayInfo 里，因为后者会被
+      // 「恢复上次字幕轨」跳过，导致识别整段不执行。章节由 service 自己取。
+      queryLocalSkip();
+
       if (plPlayerController.showDmChart && dmTrend.value == null) {
         _getDmTrend();
       }
@@ -1238,12 +1242,6 @@ class VideoDetailController extends GetxController
           res.toast();
         }
       }
-
-      // 本地跳广：章节/字幕这里刚好都拿到了，顺手交给检测器
-      queryLocalSkip(
-        chapters: response.viewPoints,
-        subtitles: response.subtitle?.subtitles,
-      );
     }
   }
 
@@ -1260,6 +1258,10 @@ class VideoDetailController extends GetxController
     if (_localSkipKey == key) return;
     _localSkipKey = key;
 
+    // 分析弹窗模式下先立刻告诉用户"在分析"，等结果回来再替换内容
+    final analyze = Pref.localSkipDebug;
+    if (analyze) LocalSkipTip.showAnalyzing();
+
     LocalSponsorService.resolve(
       bvid: bvid,
       cid: cid.value,
@@ -1270,12 +1272,24 @@ class VideoDetailController extends GetxController
       withAi: Accounts.main.isLogin,
       maxDanmakuSegments: 2,
     ).then((segments) {
-      if (isClosed || segments.isEmpty) return;
+      if (isClosed) return;
       // key 已经被别的分级改掉说明用户切了 P，这份结果直接丢掉
-      if (_localSkipKey != key) return;
+      if (_localSkipKey != key) {
+        if (analyze) LocalSkipTip.dismiss();
+        return;
+      }
+      if (segments.isEmpty) {
+        LocalSkipTip.showResult(
+          segments,
+          report: LocalSponsorService.lastReport,
+        );
+        return;
+      }
       handleLocalData(segments);
-      LocalSkipTip.show(segments);
+      LocalSkipTip.showResult(segments, report: LocalSponsorService.lastReport);
     }).catchError((Object e, StackTrace s) {
+      // 失败也要收掉"监测中"，不能让它一直挂着
+      LocalSkipTip.showResult(const [], report: null);
       if (kDebugMode) debugPrint('local skip failed: $e\n$s');
     });
   }

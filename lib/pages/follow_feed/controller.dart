@@ -629,6 +629,10 @@ class FollowFeedController extends GetxController
     final cid = item.cid;
     if (cid == null || cid <= 0) return;
 
+    // 分析弹窗模式下先立刻告诉用户"在分析"
+    final analyze = Pref.localSkipDebug;
+    if (analyze) LocalSkipTip.showAnalyzing();
+
     LocalSponsorService.resolve(
       bvid: item.bvid,
       cid: cid,
@@ -639,11 +643,24 @@ class FollowFeedController extends GetxController
       // 竖屏切换频繁，弹幕只取最像的两段，省带宽
       maxDanmakuSegments: 2,
     ).then((segments) {
-      if (isClosed || token != _localSkipToken || segments.isEmpty) return;
+      if (isClosed) return;
+      if (token != _localSkipToken) {
+        if (analyze) LocalSkipTip.dismiss();
+        return;
+      }
+      if (segments.isEmpty) {
+        LocalSkipTip.showResult(
+          segments,
+          report: LocalSponsorService.lastReport,
+        );
+        return;
+      }
       _localSegments = segments;
       _refreshLocalProgress();
-      LocalSkipTip.show(segments);
+      LocalSkipTip.showResult(segments, report: LocalSponsorService.lastReport);
     }).catchError((Object e) {
+      // 失败也要收掉"监测中"，不能让它一直挂着
+      LocalSkipTip.showResult(const [], report: null);
       if (kDebugMode) debugPrint('local skip failed: $e');
     });
   }

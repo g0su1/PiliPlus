@@ -68,6 +68,13 @@ List<SettingsModel> get extraSettings => [
     setKey: SettingBoxKey.enableLocalSkip,
     defaultVal: true,
   ),
+  const SwitchModel(
+    title: '展示本地跳广分析弹窗',
+    subtitle: '打开视频立即弹窗显示分析进度：监测中 / 检测到广告 / 未识别到广告；关闭则不显示',
+    leading: Icon(Icons.troubleshoot),
+    setKey: SettingBoxKey.localSkipDebug,
+    defaultVal: false,
+  ),
   SplitModel(
     normalModel: const NormalModel.split(
       title: '空降助手',

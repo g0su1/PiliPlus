@@ -33,6 +33,45 @@ import 'package:PiliPlus/utils/extension/string_ext.dart';
 import 'package:collection/collection.dart' show IterableExtension;
 import 'package:flutter/foundation.dart' show kDebugMode, debugPrint;
 
+/// 最近一次识别的数据源统计，用于排查「为什么没识别到广告」。
+///
+/// 各字段是**数据源拿到的原始条数**，from* 是对应规则真正产出片段的数量——
+/// 两者一对照就能看出是接口没数据还是规则没过阈值。
+class LocalSkipReport {
+  const LocalSkipReport({
+    required this.key,
+    required this.chapterTotal,
+    required this.aiItems,
+    required this.commentItems,
+    required this.subtitleCues,
+    required this.danmakuCues,
+    required this.fromChapter,
+    required this.fromAi,
+    required this.fromComment,
+    required this.fromSubtitle,
+    required this.fromDanmaku,
+    required this.segments,
+  });
+
+  final String key;
+  final int chapterTotal;
+  final int aiItems;
+  final int commentItems;
+  final int subtitleCues;
+  final int danmakuCues;
+  final int fromChapter;
+  final int fromAi;
+  final int fromComment;
+  final int fromSubtitle;
+  final int fromDanmaku;
+  final int segments;
+
+  String get summary =>
+      '章节$chapterTotal($fromChapter) AI$aiItems($fromAi) '
+      '评论$commentItems($fromComment) 字幕$subtitleCues($fromSubtitle) '
+      '弹幕$danmakuCues($fromDanmaku) → $segments段';
+}
+
 /// 本地跳广：取数据 + 跑规则 + 内存缓存。
 ///
 /// 所有数据源都是"有就用、没有就算了"——任何一个接口失败都不影响其它源，
@@ -42,6 +81,9 @@ abstract final class LocalSponsorService {
   static const Duration _cacheTtl = Duration(minutes: 10);
 
   static final Map<String, _CacheEntry> _cache = {};
+
+  /// 最近一次识别报告，界面在诊断模式下读它
+  static LocalSkipReport? lastReport;
 
   static void clearCache() => _cache.clear();
 
@@ -65,6 +107,7 @@ abstract final class LocalSponsorService {
     final key = '$bvid/$cid';
     final cached = _cache[key];
     if (cached != null && !cached.isExpired) {
+      lastReport = cached.report;
       return cached.segments;
     }
 
@@ -102,31 +145,48 @@ abstract final class LocalSponsorService {
       durationSec,
     );
 
+    // 各源分开算，诊断模式下要能看出是哪一路没贡献
+    final fromChapter = LocalSponsorRules.fromChapters(chapterList, durationSec);
+    final fromAi = LocalSponsorRules.fromAiConclusion(ai, durationSec);
+    final fromComment = commentResult.segments;
+    final fromSubtitle = LocalSponsorRules.fromSubtitles(cues, durationSec);
+    final fromDanmaku = LocalSponsorRules.fromDanmaku(
+      danmaku,
+      durationSec,
+      commentResult.hints,
+    );
+
     final detected = <LocalSkipSegment>[
-      ...LocalSponsorRules.fromChapters(chapterList, durationSec),
-      ...LocalSponsorRules.fromAiConclusion(ai, durationSec),
-      ...commentResult.segments,
-      ...LocalSponsorRules.fromSubtitles(cues, durationSec),
-      ...LocalSponsorRules.fromDanmaku(
-        danmaku,
-        durationSec,
-        commentResult.hints,
-      ),
+      ...fromChapter,
+      ...fromAi,
+      ...fromComment,
+      ...fromSubtitle,
+      ...fromDanmaku,
     ];
 
     final segments = LocalSponsorRules.merge(detected, durationSec: durationSec);
 
+    final report = LocalSkipReport(
+      key: key,
+      chapterTotal: chapterList?.length ?? 0,
+      aiItems: LocalSponsorRules.aiPointCount(ai),
+      commentItems: comments.replies.length + comments.tops.length,
+      subtitleCues: cues.length,
+      danmakuCues: danmaku.length,
+      fromChapter: fromChapter.length,
+      fromAi: fromAi.length,
+      fromComment: fromComment.length,
+      fromSubtitle: fromSubtitle.length,
+      fromDanmaku: fromDanmaku.length,
+      segments: segments.length,
+    );
+    lastReport = report;
+
     if (kDebugMode) {
-      debugPrint(
-        'local sponsor $bvid/$cid: '
-        'chapter=${chapterList?.length ?? 0} ai=${ai != null} '
-        'comments=${comments.replies.length + comments.tops.length} '
-        'subs=${cues.length} dm=${danmaku.length} '
-        '-> ${segments.length} segments',
-      );
+      debugPrint('local sponsor $bvid/$cid: ${report.summary}');
     }
 
-    _cache[key] = _CacheEntry(segments);
+    _cache[key] = _CacheEntry(segments, report);
     while (_cache.length > _cacheLimit) {
       _cache.remove(_cache.keys.first);
     }
@@ -287,10 +347,11 @@ abstract final class LocalSponsorService {
 }
 
 class _CacheEntry {
-  _CacheEntry(this.segments)
+  _CacheEntry(this.segments, this.report)
     : expiresAt = DateTime.now().add(LocalSponsorService._cacheTtl);
 
   final List<LocalSkipSegment> segments;
+  final LocalSkipReport report;
   final DateTime expiresAt;
 
   bool get isExpired => DateTime.now().isAfter(expiresAt);

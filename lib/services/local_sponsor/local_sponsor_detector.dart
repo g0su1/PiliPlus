@@ -299,6 +299,17 @@ abstract final class LocalSponsorRules {
     return result;
   }
 
+  /// AI 大纲里的分点总数，只用于诊断统计
+  static int aiPointCount(AiConclusionData? data) {
+    final outline = data?.modelResult?.outline;
+    if (outline == null) return 0;
+    var count = 0;
+    for (final item in outline) {
+      count += item.partOutline?.length ?? 0;
+    }
+    return count;
+  }
+
   /// AI 总结大纲里的分段标题
   static List<LocalSkipSegment> fromAiConclusion(
     AiConclusionData? data,

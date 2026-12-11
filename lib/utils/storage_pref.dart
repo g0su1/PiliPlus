@@ -805,6 +805,10 @@ abstract final class Pref {
   static bool get enableLocalSkip =>
       _setting.get(SettingBoxKey.enableLocalSkip, defaultValue: true);
 
+  /// 本地跳广诊断：识别结束后无条件弹窗，列出各数据源命中数量
+  static bool get localSkipDebug =>
+      _setting.get(SettingBoxKey.localSkipDebug, defaultValue: false);
+
   static bool get enableHA =>
       _setting.get(SettingBoxKey.enableHA, defaultValue: true);
 

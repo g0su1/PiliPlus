@@ -201,6 +201,7 @@ abstract final class SettingBoxKey {
 
   static const String enableSponsorBlock = 'enableSponsorBlock',
       enableLocalSkip = 'enableLocalSkip',
+      localSkipDebug = 'localSkipDebug',
       blockSettings = 'blockSettings',
       blockLimit = 'blockLimit',
       blockColor = 'blockColor',
