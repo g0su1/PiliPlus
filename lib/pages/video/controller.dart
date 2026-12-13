@@ -1271,6 +1271,7 @@ class VideoDetailController extends GetxController
       subtitles: subtitles,
       withAi: Accounts.main.isLogin,
       maxDanmakuSegments: 2,
+      strict: Pref.localSkipStrict,
     ).then((segments) {
       if (isClosed) return;
       // key 已经被别的分级改掉说明用户切了 P，这份结果直接丢掉

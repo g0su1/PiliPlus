@@ -50,6 +50,7 @@ class LocalSkipReport {
     required this.fromComment,
     required this.fromSubtitle,
     required this.fromDanmaku,
+    required this.fromStrict,
     required this.segments,
   });
 
@@ -64,12 +65,14 @@ class LocalSkipReport {
   final int fromComment;
   final int fromSubtitle;
   final int fromDanmaku;
+  final int fromStrict;
   final int segments;
 
   String get summary =>
       '章节$chapterTotal($fromChapter) AI$aiItems($fromAi) '
       '评论$commentItems($fromComment) 字幕$subtitleCues($fromSubtitle) '
-      '弹幕$danmakuCues($fromDanmaku) → $segments段';
+      '弹幕$danmakuCues($fromDanmaku)'
+      '${fromStrict > 0 ? ' 严格$fromStrict' : ''} → $segments段';
 }
 
 /// 本地跳广：取数据 + 跑规则 + 内存缓存。
@@ -102,9 +105,11 @@ abstract final class LocalSponsorService {
     bool withDanmaku = true,
     bool withChapters = true,
     int maxDanmakuSegments = 4,
+    bool strict = false,
   }) async {
     if (bvid.isEmpty || cid <= 0) return const [];
-    final key = '$bvid/$cid';
+    // 严格模式拉全段弹幕、且多一路联合判定，结果与原规则不同，缓存必须分开
+    final key = '$bvid/$cid/${strict ? 'strict' : 'normal'}';
     final cached = _cache[key];
     if (cached != null && !cached.isExpired) {
       lastReport = cached.report;
@@ -132,6 +137,7 @@ abstract final class LocalSponsorService {
       durationSec,
       withDanmaku,
       maxDanmakuSegments,
+      strict,
     );
 
     final comments = await commentsFuture;
@@ -155,6 +161,10 @@ abstract final class LocalSponsorService {
       durationSec,
       commentResult.hints,
     );
+    // 严格模式：在原规则之上，用扩词表 + 结束信号反向定位联合确认中插广告
+    final fromStrict = strict
+        ? LocalSponsorRules.fromDanmakuStrict(danmaku, durationSec)
+        : const <LocalSkipSegment>[];
 
     final detected = <LocalSkipSegment>[
       ...fromChapter,
@@ -162,6 +172,7 @@ abstract final class LocalSponsorService {
       ...fromComment,
       ...fromSubtitle,
       ...fromDanmaku,
+      ...fromStrict,
     ];
 
     final segments = LocalSponsorRules.merge(detected, durationSec: durationSec);
@@ -178,6 +189,7 @@ abstract final class LocalSponsorService {
       fromComment: fromComment.length,
       fromSubtitle: fromSubtitle.length,
       fromDanmaku: fromDanmaku.length,
+      fromStrict: fromStrict.length,
       segments: segments.length,
     );
     lastReport = report;
@@ -303,23 +315,30 @@ abstract final class LocalSponsorService {
     double durationSec,
     bool enabled,
     int maxSegments,
+    bool strict,
   ) async {
     if (!enabled || cid <= 0) return const [];
-    final limit = math.max(1, maxSegments);
     final total = durationSec > 0
         ? (durationSec * 1000 / DmUtils.segLength).ceil()
         : 1;
 
-    // 首段必取（片头广告最集中），末段必取，其余在中间均分，
-    // 避免长视频把每个分段都拉一遍
-    final picks = <int>{0};
-    if (total > 1) {
-      final span = total - 1;
-      if (limit == 1) {
-        // 只允许一段时取首段，末段不额外加
-      } else {
-        for (var i = 1; i < limit; i++) {
-          picks.add((span * i / (limit - 1)).round());
+    final picks = <int>{};
+    if (strict) {
+      // 严格模式扫描全部分段：实测中插广告常落在 13~20 分钟，
+      // 原来的「首段 + 均分 4 段」会漏掉一半以上的弹幕
+      for (var i = 0; i < total; i++) {
+        picks.add(i);
+      }
+    } else {
+      // 原有策略：首段必取（片头广告最集中），末段必取，其余在中间均分
+      final limit = math.max(1, maxSegments);
+      picks.add(0);
+      if (total > 1) {
+        final span = total - 1;
+        if (limit > 1) {
+          for (var i = 1; i < limit; i++) {
+            picks.add((span * i / (limit - 1)).round());
+          }
         }
       }
     }

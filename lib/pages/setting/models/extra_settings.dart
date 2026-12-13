@@ -69,6 +69,13 @@ List<SettingsModel> get extraSettings => [
     defaultVal: true,
   ),
   const SwitchModel(
+    title: '严格模式',
+    subtitle: '联合弹幕中的甲方/打钱/广告阶段与「欢迎回来」等信号，并扫描全部弹幕分段，补识别中插广告；关闭时只沿用原有规则',
+    leading: Icon(Icons.verified_user_outlined),
+    setKey: SettingBoxKey.localSkipStrict,
+    defaultVal: true,
+  ),
+  const SwitchModel(
     title: '展示本地跳广分析弹窗',
     subtitle: '打开视频立即弹窗显示分析进度：监测中 / 检测到广告 / 未识别到广告；关闭则不显示',
     leading: Icon(Icons.troubleshoot),

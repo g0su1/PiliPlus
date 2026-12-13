@@ -210,6 +210,23 @@ final _danmakuAdStart = RegExp(r'(恰饭|硬广|软广|商单|金主|广告时�
 final _danmakuAdEnd = RegExp(r'(欢迎回来|空降成功|感谢指路|恰完了|正片开始|广告结束)');
 final _danmakuJumpHint = RegExp(r'(空降|指路|正片|回来|跳过|恰完)');
 
+/// 严格模式：中插口播广告的弹幕信号。
+///
+/// 知识区/历史区视频的观众很少发「空降 xx:xx」，而是直接调侃「感谢甲方爸爸」
+/// 「小吏只有在广告阶段才露真脸」，这些说法原来的词表一个都不认识。
+/// 这里只收带广告语义的组合词（不收裸「广告」「爸爸」这类容易误伤的词）。
+final _strictAdStart = RegExp(
+  r'(甲方|打钱|广告阶段|恰饭|硬广|软广|商单|金主|赞助|商业合作|'
+  r'推广|植入|口播|支持一把|下单|领券|优惠码|专属链接)',
+);
+final _strictAdEnd = RegExp(
+  r'(欢迎回来|空降成功|感谢指路|恰完了|正片开始|广告结束|'
+  r'没钱了|言归正传|回到正片|继续正片)',
+);
+final _strictAdStrong = RegExp(
+  r'(甲方|打钱|广告阶段|恰饭|硬广|软广|商单|金主|赞助|商业合作|植入|口播)',
+);
+
 String _snippet(String text, [int limit = 28]) {
   final t = text.trim();
   return t.length <= limit ? t : t.substring(0, limit);
@@ -695,6 +712,109 @@ abstract final class LocalSponsorRules {
       );
     }
 
+    return result;
+  }
+
+  /// 严格模式：把「扩词表的广告起始信号」「结束信号反向定位」「放宽的簇窗口」
+  /// 三者联合起来判断一段广告，而不是各自独立产段。
+  ///
+  /// 判定链：起始弹幕（±25s 聚簇，且含强广告词或成簇 ≥2 条）
+  ///         → 其后 8~240s 内出现「欢迎回来 / 正片开始」等结束弹幕
+  ///         → 确认这段是中插口播广告。
+  ///
+  /// 只有终点或只有起点都不产段，避免把剧情对白里的「回来了」误当广告结束。
+  static List<LocalSkipSegment> fromDanmakuStrict(
+    List<LocalDanmakuCue> danmakus,
+    double durationSec,
+  ) {
+    if (danmakus.isEmpty) return const [];
+    final sorted = <LocalDanmakuCue>[
+      ...danmakus.where((e) => e.text.trim().isNotEmpty),
+    ]..sort((a, b) => a.timeMs.compareTo(b.timeMs));
+    if (sorted.isEmpty) return const [];
+
+    final starts = <({double sec, String text})>[];
+    final ends = <double>[];
+    for (final cue in sorted) {
+      final sec = cue.timeMs / 1000;
+      if (durationSec > 0 && sec > durationSec + 2) continue;
+      final text = cue.text.trim();
+      if (_strictAdStart.hasMatch(text)) starts.add((sec: sec, text: text));
+      if (_strictAdEnd.hasMatch(text)) ends.add(sec);
+    }
+    if (starts.isEmpty || ends.isEmpty) return const [];
+
+    // 严格模式专用窗口：25s。原来 10s 太窄，「甲方爸爸」和「广告阶段」
+    // 相隔 16 秒就被拆成两簇，谁都不成簇。
+    final clusters = <List<({double sec, String text})>>[];
+    for (final hit in starts) {
+      final cluster = clusters.firstWhereOrNull(
+        (e) => (e.first.sec - hit.sec).abs() <= 25,
+      );
+      if (cluster == null) {
+        clusters.add([hit]);
+      } else {
+        cluster.add(hit);
+      }
+    }
+
+    // 相邻簇若都含强广告词且间隔不超过 40s，视为同一段口播广告。
+    // 实测「赶紧打钱」13:31 与「感谢甲方爸爸」14:01 相差 30s，
+    // 不合并的话只会跳到广告后半段，前半段还得听。
+    for (var i = clusters.length - 1; i > 0; i--) {
+      final prev = clusters[i - 1];
+      final curr = clusters[i];
+      final gap =
+          curr.map((e) => e.sec).reduce(math.min) -
+          prev.map((e) => e.sec).reduce(math.min);
+      if (gap > 40) continue;
+      if (!prev.any((e) => _strictAdStrong.hasMatch(e.text))) continue;
+      if (!curr.any((e) => _strictAdStrong.hasMatch(e.text))) continue;
+      clusters[i - 1] = [...prev, ...curr];
+      clusters.removeAt(i);
+    }
+
+    final result = <LocalSkipSegment>[];
+    // 从结束信号反查最近的起始簇：一个结束点最多确认一段广告
+    for (final endSec in ends) {
+      final candidates = <List<({double sec, String text})>>[];
+      for (final cluster in clusters) {
+        final start = cluster.map((e) => e.sec).reduce(math.min);
+        if (start >= endSec - 240 && start <= endSec - 8) {
+          candidates.add(cluster);
+        }
+      }
+      if (candidates.isEmpty) continue;
+      // 离结束点最近的簇优先，避免把很早以前的一句「广告」也算进来
+      candidates.sort(
+        (a, b) => b
+            .map((e) => e.sec)
+            .reduce(math.max)
+            .compareTo(a.map((e) => e.sec).reduce(math.max)),
+      );
+      final cluster = candidates.first;
+      final startSec = cluster.map((e) => e.sec).reduce(math.min);
+      final strong = cluster.any((e) => _strictAdStrong.hasMatch(e.text));
+      // 强广告词单独出现即可；弱信号必须成簇，防止「链接」这类词误伤
+      if (!strong && cluster.length < 2) continue;
+
+      final duplicated = result.any(
+        (e) =>
+            (e.startMs - startSec * 1000).abs() <= 6000 &&
+            (e.endMs - endSec * 1000).abs() <= 6000,
+      );
+      if (duplicated) continue;
+
+      result.add(
+        LocalSkipSegment(
+          startMs: (startSec * 1000).round(),
+          endMs: (endSec * 1000).round(),
+          source: LocalSkipSource.danmaku,
+          confidence: strong ? 0.82 : 0.78,
+          note: '严格模式·弹幕联合: ${_snippet(cluster.first.text, 22)}',
+        ),
+      );
+    }
     return result;
   }
 

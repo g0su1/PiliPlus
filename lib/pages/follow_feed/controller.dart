@@ -652,8 +652,9 @@ class FollowFeedController extends GetxController
       aid: 0,
       durationSec: (item.totalMs ?? 0) / 1000,
       withAi: Accounts.main.isLogin,
-      // 竖屏切换频繁，弹幕只取最像的两段，省带宽
+      // 竖屏切换频繁，普通模式弹幕只取最像的两段；严格模式会扫描全段
       maxDanmakuSegments: 2,
+      strict: Pref.localSkipStrict,
     ).then((segments) {
       if (isClosed) return;
       if (token != _localSkipToken) {

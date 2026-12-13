@@ -805,6 +805,11 @@ abstract final class Pref {
   static bool get enableLocalSkip =>
       _setting.get(SettingBoxKey.enableLocalSkip, defaultValue: true);
 
+  /// 本地跳广严格模式：在原规则之外，联合扩词表/结束信号反向定位等条件
+  /// 识别中插口播广告；默认开启，这样升级后即可验证效果
+  static bool get localSkipStrict =>
+      _setting.get(SettingBoxKey.localSkipStrict, defaultValue: true);
+
   /// 本地跳广诊断：识别结束后无条件弹窗，列出各数据源命中数量
   static bool get localSkipDebug =>
       _setting.get(SettingBoxKey.localSkipDebug, defaultValue: false);
