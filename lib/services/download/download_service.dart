@@ -18,6 +18,7 @@ import 'package:PiliPlus/models_new/video/video_detail/episode.dart' as ugc;
 import 'package:PiliPlus/models_new/video/video_detail/page.dart';
 import 'package:PiliPlus/models_new/video/video_play_info/subtitle.dart';
 import 'package:PiliPlus/services/download/download_manager.dart';
+import 'package:PiliPlus/services/local_sponsor/local_sponsor_service.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/cache_manager.dart';
 import 'package:PiliPlus/utils/danmaku_utils.dart';
@@ -408,18 +409,54 @@ class DownloadService extends GetxService {
   }
 
   Future<bool> updateUgcSegments(BiliDownloadEntryInfo entry) async {
-    final res = await SponsorBlock.getSkipSegments(
-      bvid: entry.bvid,
-      cid: entry.pageData!.cid,
-    );
-    if (res case Success(:final response)) {
-      if (response.isNotEmpty) {
-        entry.segments = response;
-        await _updateBiliDownloadEntryJson(entry);
+    var success = false;
+
+    // 空降助手：服务器片段能在下载时拿到就顺手存下来
+    final needSponsorBlock = Pref.enableSponsorBlock;
+    if (needSponsorBlock) {
+      final res = await SponsorBlock.getSkipSegments(
+        bvid: entry.bvid,
+        cid: entry.pageData!.cid,
+      );
+      if (res case Success(:final response)) {
+        success = true;
+        if (response.isNotEmpty) {
+          entry.segments = response;
+        }
       }
-      return true;
     }
-    return false;
+
+    // 本地跳广：下载时跑一次，结果写进条目，离线播放时直接复用
+    final needLocalSkip = Pref.enableLocalSkip && entry.pageData != null;
+    if (needLocalSkip) {
+      try {
+        final local = await LocalSponsorService.resolve(
+          bvid: entry.bvid,
+          cid: entry.cid,
+          aid: entry.avid,
+          upMid: entry.ownerId,
+          durationSec: entry.totalTimeMilli / 1000,
+          chapters: entry.viewPoints,
+          subtitles: entry.subtitles,
+          withAi: Accounts.main.isLogin,
+          // 非严格模式少取几段，严格模式沿用 service 内的全段扫描
+          maxDanmakuSegments: 2,
+          strict: Pref.localSkipStrict,
+        );
+        success = true;
+        if (local.isNotEmpty) {
+          entry.localSegments = local;
+        }
+      } catch (e) {
+        // 识别失败不能影响下载，和在线播放一样静默降级
+        if (kDebugMode) debugPrint('local skip on download failed: $e');
+      }
+    }
+
+    if (entry.segments != null || entry.localSegments != null) {
+      await _updateBiliDownloadEntryJson(entry);
+    }
+    return success;
   }
 
   Future<bool> updatePgcSegmentsAndVolume(BiliDownloadEntryInfo entry) async {
@@ -608,8 +645,9 @@ class DownloadService extends GetxService {
         return;
       }
 
-      // ugc segments
-      if (entry.pageData != null && Pref.enableSponsorBlock) {
+      // ugc segments：空降助手 + 本地跳广都在下载时预存，供离线播放复用
+      if (entry.pageData != null &&
+          (Pref.enableSponsorBlock || Pref.enableLocalSkip)) {
         updateUgcSegments(entry);
       }
 

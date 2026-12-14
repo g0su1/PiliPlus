@@ -353,12 +353,17 @@ class VideoDetailController extends GetxController
         handleSBData(list);
       }
     }
+    // 离线播放：把下载时预存的本地跳广结果并入空降助手。
+    // 走 handleLocalData 而非 handleSBData，保留 local: 前缀与强制跳过语义。
+    if (Pref.enableLocalSkip) {
+      if (entry.localSegments case final list? when list.isNotEmpty) {
+        handleLocalData(list);
+      }
+    }
   }
 
   void initFileSource(BiliDownloadEntryInfo entry) {
     this.entry = entry;
-    // block
-    _initLocalSkipIfNeeded();
     // viewPoint
     if (plPlayerController.showViewPoints) {
       final viewPoints = entry.viewPoints;
@@ -397,6 +402,8 @@ class VideoDetailController extends GetxController
       defaultST = Duration.zero;
     }
     data = PlayUrlModel(timeLength: entry.totalTimeMilli);
+    // handleLocalData 依赖 timeLength，必须在 data 赋值之后调用
+    _initLocalSkipIfNeeded();
     _setVideoHeight();
   }
 

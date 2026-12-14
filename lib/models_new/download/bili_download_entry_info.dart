@@ -8,6 +8,8 @@ import 'package:PiliPlus/models_new/video/video_play_info/subtitle.dart';
 import 'package:PiliPlus/models_new/video/video_play_info/view_point.dart';
 import 'package:PiliPlus/pages/common/multi_select/base.dart'
     show MultiSelectData;
+import 'package:PiliPlus/services/local_sponsor/local_sponsor_detector.dart'
+    show LocalSkipSegment;
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
@@ -51,6 +53,9 @@ class BiliDownloadEntryInfo with MultiSelectData {
   final SourceInfo? source;
   EpInfo? ep;
   List<SegmentItemModel>? segments;
+
+  /// 下载时预存的本地跳广结果，离线播放时并入空降助手，无需联网重新识别
+  List<LocalSkipSegment>? localSegments;
   SeasonInfo? seasonInfo;
   List<Subtitle>? subtitles;
   List<ViewPoint>? viewPoints;
@@ -193,6 +198,7 @@ class BiliDownloadEntryInfo with MultiSelectData {
     this.source,
     this.ep,
     this.segments,
+    this.localSegments,
     this.seasonInfo,
     this.subtitles,
     this.viewPoints,
@@ -240,6 +246,9 @@ class BiliDownloadEntryInfo with MultiSelectData {
         ? EpInfo.fromJson(json['ep'] as Map<String, dynamic>)
         : null,
     segments: SegmentItemModel.fromCache(json['segments']),
+    localSegments: json['local_segments'] != null
+        ? LocalSkipSegment.fromCache(json['local_segments'])
+        : null,
     seasonInfo: json['season_info'] != null
         ? SeasonInfo.fromJson(json['season_info'] as Map<String, dynamic>)
         : null,
@@ -278,6 +287,7 @@ class BiliDownloadEntryInfo with MultiSelectData {
     'source': ?source?.toJson(),
     'ep': ?ep?.toJson(),
     'segments': ?segments?.map((e) => e.toJson()).toList(),
+    'local_segments': ?localSegments?.map((e) => e.toJson()).toList(),
     'season_info': ?seasonInfo?.toJson(),
     'subtitles': ?subtitles?.map((e) => e.toJson()).toList(),
     'view_points': ?viewPoints?.map((e) => e.toJson()).toList(),

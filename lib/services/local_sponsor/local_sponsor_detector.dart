@@ -76,6 +76,43 @@ class LocalSkipSegment {
 
   bool contains(int ms) => ms >= startMs && ms < endMs;
 
+  /// 随缓存一起落盘，供离线播放时复用（不依赖网络重新识别）
+  Map<String, dynamic> toJson() => {
+    'startMs': startMs,
+    'endMs': endMs,
+    'source': source.index,
+    'confidence': confidence,
+    'note': note,
+  };
+
+  static LocalSkipSegment? _fromCacheItem(dynamic item) {
+    if (item is! Map<String, dynamic>) return null;
+    final start = item['startMs'];
+    final end = item['endMs'];
+    if (start is! int || end is! int) return null;
+    final sourceIndex = item['source'];
+    final source = sourceIndex is int &&
+            sourceIndex >= 0 &&
+            sourceIndex < LocalSkipSource.values.length
+        ? LocalSkipSource.values[sourceIndex]
+        : LocalSkipSource.danmaku;
+    return LocalSkipSegment(
+      startMs: start,
+      endMs: end,
+      source: source,
+      confidence: (item['confidence'] as num?)?.toDouble() ?? 0.8,
+      note: item['note'] as String? ?? '',
+    );
+  }
+
+  static List<LocalSkipSegment> fromCache(dynamic value) {
+    if (value is! List) return const [];
+    return value
+        .map(_fromCacheItem)
+        .whereType<LocalSkipSegment>()
+        .toList(growable: false);
+  }
+
   @override
   String toString() =>
       'LocalSkipSegment(${startMs}ms-${endMs}ms, ${source.name}, '
