@@ -52,7 +52,7 @@ abstract final class LocalSkipTip {
           icon: Icons.search_off_rounded,
           iconColor: const Color(0xFFFFB74D),
           title: '未识别到广告',
-          subtitle: report?.summary ?? '没有拿到识别报告',
+          subtitle: report?.summary ?? '该视频没有可用的本地识别结果',
         ),
       );
       return;

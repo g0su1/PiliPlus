@@ -355,11 +355,24 @@ class VideoDetailController extends GetxController
     }
     // 离线播放：把下载时预存的本地跳广结果并入空降助手。
     // 走 handleLocalData 而非 handleSBData，保留 local: 前缀与强制跳过语义。
-    if (Pref.enableLocalSkip) {
-      if (entry.localSegments case final list? when list.isNotEmpty) {
-        handleLocalData(list);
-      }
-    }
+    if (!Pref.enableLocalSkip) return;
+    final segments = entry.localSegments ?? const [];
+    if (segments.isNotEmpty) handleLocalData(segments);
+
+    // 弹窗沿用正常模式那套：分析弹窗开启时先弹「监测中」，
+    // 离线结果是同步读缓存，给一点展示时间再替换成结果，否则一闪而过。
+    final key = '$bvid/${cid.value}';
+    _offlineSkipKey = key;
+    final analyze = Pref.localSkipDebug;
+    if (analyze) LocalSkipTip.showAnalyzing();
+    Future<void>.delayed(
+      Duration(milliseconds: analyze ? 900 : 0),
+      () {
+        if (isClosed || _offlineSkipKey != key) return;
+        // 离线没有实时识别报告，结果弹窗按缓存片段展示
+        LocalSkipTip.showResult(segments);
+      },
+    );
   }
 
   void initFileSource(BiliDownloadEntryInfo entry) {
@@ -1254,6 +1267,9 @@ class VideoDetailController extends GetxController
 
   /// 本地识别请求的 key，同一个分级没必要重复跑一遍规则
   String? _localSkipKey;
+
+  /// 离线播放弹窗的去重 key：切视频/切 P 后旧的延时回调不再弹
+  String? _offlineSkipKey;
 
   /// 本地纯规则识别广告片段，结果直接并入空降助手（[handleLocalData]）。
   ///
