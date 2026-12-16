@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:math';
 
 import 'package:PiliPlus/common/widgets/local_skip_tip.dart';
@@ -8,6 +9,7 @@ import 'package:PiliPlus/http/constants.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/http/search.dart';
 import 'package:PiliPlus/http/video.dart';
+import 'package:PiliPlus/models/common/audio_normalization.dart';
 import 'package:PiliPlus/models/common/video/video_type.dart';
 import 'package:PiliPlus/models/home/rcmd/result.dart';
 import 'package:PiliPlus/models/model_hot_video_item.dart';
@@ -28,6 +30,7 @@ import 'package:PiliPlus/utils/duration_utils.dart';
 import 'package:PiliPlus/utils/global_data.dart';
 import 'package:PiliPlus/utils/id_utils.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
+import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/screen_keep_on.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
@@ -127,7 +130,7 @@ class FollowFeedItem {
   int? resumeAtMs;
 
   /// 解析好的播放地址，翻到该页前预取
-  ({String video, String? audio})? source;
+  ({String video, String? audio, Volume? volume})? source;
   Future<String?>? _resolving;
 
   /// 稿件统计（点赞/投币/收藏数），进到这一条时拉取一次
@@ -146,7 +149,11 @@ class FollowFeedItem {
 }
 
 class FollowFeedController extends GetxController
-    with GetSingleTickerProviderStateMixin, TripleMixin, FavMixin {
+    with
+        GetSingleTickerProviderStateMixin,
+        TripleMixin,
+        FavMixin,
+        AudioNormalizationMixin {
   FollowFeedController({this.seed, this.startAt});
 
   /// 进入竖屏流前正在播放的视频，固定作为第一条，继续播放而不是换视频
@@ -309,7 +316,17 @@ class FollowFeedController extends GetxController
 
   Future<void> _initPlayer() async {
     final player = await Player.create(
-      configuration: const PlayerConfiguration(),
+      configuration: PlayerConfiguration(
+        options: {
+          if (Platform.isAndroid) 'ao': Pref.audioOutput,
+        },
+      ),
+    );
+    // 与主播放器一致：应用「播放器音量」设置，否则竖屏流按 100% 音量播，
+    // 在用户把音量调低时会突然变大
+    await setVolumeCapped(
+      player,
+      PlatformUtils.isMobile ? Pref.playerVolume / 100 : Pref.desktopVolume,
     );
     final videoController = await VideoController.create(player);
     if (isClosed) {
@@ -737,11 +754,15 @@ class FollowFeedController extends GetxController
     }
     final source = item.source!;
     String url = source.video;
+    final extras = <String, String>{};
     // 与 PlPlayerController 相同：用 edl 把 DASH 的音视频流合并成一个媒体
     if (source.audio case final audio?) {
       url =
           'edl://!no_chapters;%${url.length}%$url;'
           '!new_stream;!no_chapters;%${audio.length}%$audio';
+      // 与主播放器一致：开启「音量均衡」时对 DASH 音轨套 lavfi-complex 归一化，
+      // 否则竖屏流播的是原始响度，会比详情页突然大
+      audioFilterExtras(source.volume, map: extras);
     }
     _userPaused = false;
     _playingIndex = index;
@@ -756,7 +777,10 @@ class FollowFeedController extends GetxController
     videoSize.value = (0, 0);
     // start 交给 mpv 解码前定位，比 open 之后再 seek 可靠；
     // 直接把新媒体 open 上去覆盖旧的，不经过 stop 那条关音频输出的路
-    await player.open(Media(url, start: start), play: _canAutoPlay);
+    await player.open(
+      Media(url, start: start, extras: extras.isEmpty ? null : extras),
+      play: _canAutoPlay,
+    );
     // 弹幕跟着这一条一起换，从实际起播位置所在分段开始拉
     _attachDanmaku(index, start);
     // 本地跳广：换条视频就重新识别一次
@@ -808,7 +832,9 @@ class FollowFeedController extends GetxController
     }
   }
 
-  static ({String video, String? audio})? _pickSource(PlayUrlModel data) {
+  static ({String video, String? audio, Volume? volume})? _pickSource(
+    PlayUrlModel data,
+  ) {
     final dash = data.dash;
     if (dash?.video case final videos? when videos.isNotEmpty) {
       final candidates = videos.where((e) => e.quality.code <= _maxQn);
@@ -826,10 +852,15 @@ class FollowFeedController extends GetxController
         audio: audio == null
             ? null
             : VideoUtils.getCdnUrl(audio.playUrls, isAudio: true),
+        volume: data.volume,
       );
     }
     if (data.durl case final durl? when durl.isNotEmpty) {
-      return (video: VideoUtils.getCdnUrl(durl.first.playUrls), audio: null);
+      return (
+        video: VideoUtils.getCdnUrl(durl.first.playUrls),
+        audio: null,
+        volume: data.volume,
+      );
     }
     return null;
   }

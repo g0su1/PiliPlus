@@ -1,11 +1,13 @@
 import 'dart:async';
 
+import 'package:PiliPlus/common/widgets/gesture/immediate_tap_gesture_recognizer.dart';
 import 'package:PiliPlus/common/widgets/image/network_img_layer.dart';
 import 'package:PiliPlus/pages/follow_feed/controller.dart';
 import 'package:PiliPlus/pages/follow_feed/danmaku.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/fullscreen.dart';
 import 'package:PiliPlus/utils/duration_utils.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
+import 'package:flutter/gestures.dart' show DoubleTapGestureRecognizer;
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -40,6 +42,18 @@ class _FollowFeedFullscreenPageState extends State<FollowFeedFullscreenPage> {
   bool _showOverlay = true;
   Timer? _hideTimer;
 
+  /// 拖动进度条期间不自动隐藏控件
+  bool _draggingSlider = false;
+
+  /// 单击立即生效，不用等双击超时（GestureDetector 同时注册 onTap/onDoubleTap
+  /// 时单击要等约 300ms 双击超时，表现就是控件响应不及时）
+  late final _tapGestureRecognizer = ImmediateTapGestureRecognizer(
+    onTapUp: (_) => _toggleOverlay(),
+  );
+
+  late final _doubleTapGestureRecognizer = DoubleTapGestureRecognizer()
+    ..onDoubleTapDown = (_) => _controller.togglePlay();
+
   @override
   void initState() {
     super.initState();
@@ -51,6 +65,8 @@ class _FollowFeedFullscreenPageState extends State<FollowFeedFullscreenPage> {
   @override
   void dispose() {
     _hideTimer?.cancel();
+    _tapGestureRecognizer.dispose();
+    _doubleTapGestureRecognizer.dispose();
     _pageController.dispose();
     if (Pref.horizontalScreen) {
       fullMode();
@@ -61,18 +77,29 @@ class _FollowFeedFullscreenPageState extends State<FollowFeedFullscreenPage> {
     super.dispose();
   }
 
+  void _cancelHide() {
+    _hideTimer?.cancel();
+    _hideTimer = null;
+  }
+
   void _scheduleHide() {
     _hideTimer?.cancel();
+    if (!_showOverlay) return;
     _hideTimer = Timer(const Duration(seconds: 3), () {
-      if (mounted && _controller.isPlaying.value) {
+      if (mounted && _controller.isPlaying.value && !_draggingSlider) {
         setState(() => _showOverlay = false);
       }
     });
   }
 
   void _toggleOverlay() {
+    if (_draggingSlider) return;
     setState(() => _showOverlay = !_showOverlay);
-    if (_showOverlay) _scheduleHide();
+    if (_showOverlay) {
+      _scheduleHide();
+    } else {
+      _cancelHide();
+    }
   }
 
   void _onPageChanged(int index) {
@@ -129,10 +156,12 @@ class _FollowFeedFullscreenPageState extends State<FollowFeedFullscreenPage> {
 
   Widget _buildPage(BuildContext context, int index) {
     final item = _controller.items[index];
-    return GestureDetector(
+    return Listener(
       behavior: HitTestBehavior.opaque,
-      onTap: _toggleOverlay,
-      onDoubleTap: _controller.togglePlay,
+      onPointerDown: (event) {
+        _tapGestureRecognizer.addPointer(event);
+        _doubleTapGestureRecognizer.addPointer(event);
+      },
       child: Stack(
         fit: StackFit.expand,
         children: [
@@ -270,13 +299,24 @@ class _FollowFeedFullscreenPageState extends State<FollowFeedFullscreenPage> {
                               ? 0
                               : pos.inMilliseconds.clamp(0, max).toDouble(),
                           max: max <= 0 ? 1 : max,
+                          onChangeStart: max <= 0
+                              ? null
+                              : (_) {
+                                  _draggingSlider = true;
+                                  _cancelHide();
+                                },
+                          onChangeEnd: max <= 0
+                              ? null
+                              : (_) {
+                                  _draggingSlider = false;
+                                  _scheduleHide();
+                                },
                           onChanged: max <= 0
                               ? null
                               : (v) {
                                   _controller.seek(
                                     Duration(milliseconds: v.round()),
                                   );
-                                  _scheduleHide();
                                 },
                         ),
                       ),

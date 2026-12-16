@@ -79,7 +79,11 @@ class ImmediateTapGestureRecognizer extends OneSequenceGestureRecognizer {
   }
 
   void _handlePointerMove(PointerMoveEvent event) {
-    if ((event.position - _initialPosition!).distanceSquared > 4.0) {
+    // 容忍度用 kTouchSlop（18px）而不是原来的 2px：平板上手指按下必然有轻微
+    // 位移，2px 就判成滑动会让「点一下显隐控件」经常丢事件，表现为响应不及时。
+    // 真正拖拽时 PlayerScaleGestureRecognizer 会在滑动阈值处接管并让我们被淘汰。
+    if ((event.position - _initialPosition!).distanceSquared >
+        kTouchSlop * kTouchSlop) {
       resolve(GestureDisposition.rejected);
       stopTrackingPointer(event.pointer);
     }

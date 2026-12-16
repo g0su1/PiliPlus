@@ -808,13 +808,11 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     final double videoHeight = maxHeight - padding.vertical;
 
     // 右侧栏宽度：固定值 + 安全边界（不超过屏宽一半，最小 240）
-    final double sideWidth = full
-        ? 0
-        : clampDouble(
-            Pref.padSplitSideWidth,
-            240,
-            maxWidth * 0.5,
-          );
+    final double sideWidth = clampDouble(
+      Pref.padSplitSideWidth,
+      240,
+      maxWidth * 0.5,
+    );
     final videoWidth = full ? maxWidth : maxWidth - sideWidth - padding.horizontal;
 
     // 填充模式：自适应铺满左侧（裁剪边缘）或保持 16:9 原比例
@@ -822,8 +820,9 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
         ? VideoFitType.cover
         : VideoFitType.contain;
 
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    // 用 Stack 固定子树结构：全屏切换只改 videoWidth，不再把右侧栏宽度压成 0，
+    // 避免右侧栏 TabBar 以 0 宽度布局报 overflow，也避免切换时重建播放器状态。
+    return Stack(
       children: [
         SizedBox(
           width: videoWidth,
@@ -834,17 +833,20 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
             forcedVideoFit: forcedFit,
           ),
         ),
-        Offstage(
-          offstage: full,
-          child: SizedBox(
-            width: sideWidth,
-            height: maxHeight - padding.top,
+        Positioned(
+          top: 0,
+          right: 0,
+          width: sideWidth,
+          height: maxHeight - padding.top,
+          child: Offstage(
+            offstage: full,
             child: MiniScaffold(
               key: videoDetailController.childKey,
               body: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  buildTabBar(introText: '详情/推荐'),
+                  // 平板上评论放最右：详情/推荐 → 播放列表 → 评论
+                  buildTabBar(introText: '详情/推荐', replyAtEnd: true),
                   Expanded(
                     child: tabBarView(
                       controller: videoDetailController.tabCtr,
@@ -853,8 +855,8 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
                           width: sideWidth,
                           height: maxHeight,
                         ),
-                        if (videoDetailController.showReply) videoReplyPanel(),
                         if (_shouldShowSeasonPanel) seasonPanel,
+                        if (videoDetailController.showReply) videoReplyPanel(),
                       ],
                     ),
                   ),
@@ -1395,12 +1397,15 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     String? introText,
     bool showIntro = true,
     VoidCallback? onTap,
+    bool replyAtEnd = false,
   }) {
+    final showReply = videoDetailController.showReply;
     final tabs = [
       if (showIntro)
         videoDetailController.isFileSource ? '离线视频' : introText ?? '简介',
-      if (videoDetailController.showReply) '评论',
+      if (showReply && !replyAtEnd) '评论',
       if (_shouldShowSeasonPanel) '播放列表',
+      if (showReply && replyAtEnd) '评论',
     ];
     if (videoDetailController.tabCtr.length != tabs.length) {
       videoDetailController.tabCtr.dispose();
