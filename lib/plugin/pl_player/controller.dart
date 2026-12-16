@@ -486,6 +486,12 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
   late final progressType = Pref.btmProgressBehavior;
   late final enableQuickDouble = Pref.enableQuickDouble;
+
+  /// 双击暂停：优先级高于快退/快进，开启后双击任意区域都暂停或播放
+  late final enableDoubleTapPause = Pref.enableDoubleTapPause;
+
+  /// 平板横屏分栏：视频占左侧，右侧详情/推荐与评论切换
+  late final enablePadSplit = Pref.enablePadSplit;
   late final fullScreenGestureReverse = Pref.fullScreenGestureReverse;
 
   late final isRelative = Pref.useRelativeSlide;
@@ -1426,7 +1432,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }
 
   void doubleTapFuc(DoubleTapType type) {
-    if (!enableQuickDouble) {
+    // 双击暂停开关优先：开启后无论双击哪个区域都只暂停/播放
+    if (enableDoubleTapPause || !enableQuickDouble) {
       onDoubleTapCenter();
       return;
     }

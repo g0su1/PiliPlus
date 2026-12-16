@@ -792,6 +792,14 @@ abstract final class Pref {
   static bool get enableQuickDouble =>
       _setting.get(SettingBoxKey.enableQuickDouble, defaultValue: true);
 
+  /// 双击暂停：开启后双击任意区域都只暂停/播放，覆盖左右快退快进
+  static bool get enableDoubleTapPause =>
+      _setting.get(SettingBoxKey.enableDoubleTapPause, defaultValue: false);
+
+  /// 平板横屏分栏：视频占左侧，右侧详情/推荐与评论切换
+  static bool get enablePadSplit =>
+      _setting.get(SettingBoxKey.enablePadSplit, defaultValue: true);
+
   static bool get fullScreenGestureReverse =>
       _setting.get(SettingBoxKey.fullScreenGestureReverse, defaultValue: false);
 

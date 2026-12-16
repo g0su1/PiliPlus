@@ -101,6 +101,20 @@ List<SettingsModel> get playSettings => [
     defaultVal: true,
   ),
   const SwitchModel(
+    title: '双击暂停',
+    subtitle: '开启后双击画面任意位置均为暂停/播放，优先于快退/快进',
+    leading: Icon(Icons.play_arrow_rounded),
+    setKey: SettingBoxKey.enableDoubleTapPause,
+    defaultVal: false,
+  ),
+  const SwitchModel(
+    title: '平板横屏分栏',
+    subtitle: '平板横屏时视频占左侧，右侧切换详情/推荐与评论',
+    leading: Icon(Icons.tablet_android),
+    setKey: SettingBoxKey.enablePadSplit,
+    defaultVal: true,
+  ),
+  const SwitchModel(
     title: '左右侧滑动调节亮度/音量',
     leading: Icon(MdiIcons.tuneVerticalVariant),
     setKey: SettingBoxKey.enableSlideVolumeBrightness,

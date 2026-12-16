@@ -44,6 +44,8 @@ abstract final class SettingBoxKey {
       useRelativeSlide = 'useRelativeSlide',
       sliderDuration = 'sliderOffset',
       enableQuickDouble = 'enableQuickDouble',
+      enableDoubleTapPause = 'enableDoubleTapPause',
+      enablePadSplit = 'enablePadSplit',
       fullScreenGestureReverse = 'fullScreenGestureReverse',
       enableBackgroundPlay = 'enableBackgroundPlay',
       continuePlayInBackground = 'continuePlayInBackground',

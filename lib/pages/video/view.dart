@@ -58,6 +58,7 @@ import 'package:PiliPlus/services/shutdown_timer_service.dart'
     show shutdownTimerService;
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/android/bindings.g.dart';
+import 'package:PiliPlus/utils/device_utils.dart';
 import 'package:PiliPlus/utils/extension/scroll_controller_ext.dart';
 import 'package:PiliPlus/utils/extension/theme_ext.dart';
 import 'package:PiliPlus/utils/image_utils.dart';
@@ -118,6 +119,29 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
 
   bool get enableVerticalExpand =>
       videoDetailController.plPlayerController.enableVerticalExpand;
+
+  /// 平板横屏分栏：视频占左侧，右侧详情/推荐与评论切换
+  bool get enablePadSplit => videoDetailController.plPlayerController.enablePadSplit;
+
+  /// 平板且横屏，启用分栏布局（全屏由 childSplit 内部处理）
+  bool get usePadSplit => enablePadSplit && DeviceUtils.isTablet && !isPortrait;
+
+  /// 平板横屏分栏页：视频占左侧全高，右侧详情/推荐与评论切换
+  Widget get childWhenPadSplit => Obx(() {
+    final full = isFullScreen;
+    return SimpleScaffold(
+      appBar: removeAppBar(full)
+          ? null
+          : SimpleAppBar(
+              height: padding.top,
+              brightness: colorScheme.brightness,
+            ),
+      body: Padding(
+        padding: full ? EdgeInsets.zero : padding.copyWith(top: 0, bottom: 0),
+        child: childSplit(Style.aspectRatio16x9, introText: '详情/推荐'),
+      ),
+    );
+  });
 
   bool get pipNoDanmaku =>
       videoDetailController.plPlayerController.pipNoDanmaku;
@@ -775,7 +799,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     },
   );
 
-  Widget childSplit(double ratio) {
+  Widget childSplit(double ratio, {String? introText}) {
     final double videoHeight = maxHeight - padding.vertical;
     final double width = videoHeight * ratio;
     final videoWidth = isFullScreen ? maxWidth : width;
@@ -801,7 +825,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
               body: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  buildTabBar(),
+                  buildTabBar(introText: introText),
                   Expanded(
                     child: tabBarView(
                       controller: videoDetailController.tabCtr,
@@ -1263,6 +1287,9 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     Widget child;
     if (videoDetailController.plPlayerController.isPipMode) {
       child = plPlayer(width: maxWidth, height: maxHeight, isPipMode: true);
+    } else if (usePadSplit) {
+      // 平板横屏分栏：视频占左侧，右侧详情/推荐与评论切换
+      child = childWhenPadSplit;
     } else if (!videoDetailController.horizontalScreen) {
       child = childWhenDisabled;
     } else if (maxWidth / maxHeight >= kScreenRatio) {
