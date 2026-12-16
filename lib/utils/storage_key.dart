@@ -46,6 +46,8 @@ abstract final class SettingBoxKey {
       enableQuickDouble = 'enableQuickDouble',
       enableDoubleTapPause = 'enableDoubleTapPause',
       enablePadSplit = 'enablePadSplit',
+      padSplitSideWidth = 'padSplitSideWidth',
+      padSplitAdaptiveVideo = 'padSplitAdaptiveVideo',
       fullScreenGestureReverse = 'fullScreenGestureReverse',
       enableBackgroundPlay = 'enableBackgroundPlay',
       continuePlayInBackground = 'continuePlayInBackground',

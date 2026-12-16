@@ -102,6 +102,7 @@ class PLVideoPlayer extends StatefulWidget {
     this.showViewPoints,
     this.fill = Colors.black,
     this.alignment = Alignment.center,
+    this.forcedVideoFit,
     super.key,
   });
 
@@ -117,6 +118,9 @@ class PLVideoPlayer extends StatefulWidget {
   final VoidCallback? showViewPoints;
   final Color fill;
   final Alignment alignment;
+
+  /// 分栏等场景强制指定画面填充模式，覆盖用户的全局 videoFit 设置
+  final VideoFitType? forcedVideoFit;
 
   @override
   State<PLVideoPlayer> createState() => _PLVideoPlayerState();
@@ -2093,7 +2097,8 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
             key: _videoKey,
             child: Obx(
               () {
-                final videoFit = plPlayerController.videoFit.value;
+                final videoFit =
+                    widget.forcedVideoFit ?? plPlayerController.videoFit.value;
                 return Transform.flip(
                   flipX: plPlayerController.flipX.value,
                   flipY: plPlayerController.flipY.value,

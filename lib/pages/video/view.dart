@@ -51,6 +51,7 @@ import 'package:PiliPlus/plugin/pl_player/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/models/fullscreen_mode.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_repeat.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
+import 'package:PiliPlus/plugin/pl_player/models/video_fit_type.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/fullscreen.dart';
 import 'package:PiliPlus/plugin/pl_player/view/view.dart';
 import 'package:PiliPlus/services/service_locator.dart';
@@ -69,6 +70,7 @@ import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
+import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/theme_utils.dart';
 import 'package:extended_nested_scroll_view/extended_nested_scroll_view.dart';
 import 'package:flutter/foundation.dart' show kDebugMode, clampDouble;
@@ -126,7 +128,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
   /// 平板且横屏，启用分栏布局（全屏由 childSplit 内部处理）
   bool get usePadSplit => enablePadSplit && DeviceUtils.isTablet && !isPortrait;
 
-  /// 平板横屏分栏页：视频占左侧全高，右侧详情/推荐与评论切换
+  /// 平板横屏分栏页：右侧栏固定宽度，左侧视频自适应占满剩余空间
   Widget get childWhenPadSplit => Obx(() {
     final full = isFullScreen;
     return SimpleScaffold(
@@ -138,7 +140,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
             ),
       body: Padding(
         padding: full ? EdgeInsets.zero : padding.copyWith(top: 0, bottom: 0),
-        child: childSplit(Style.aspectRatio16x9, introText: '详情/推荐'),
+        child: childPadSplit(),
       ),
     );
   });
@@ -799,6 +801,72 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     },
   );
 
+  /// 平板横屏分栏：右侧栏固定宽度，左侧全部留给视频。
+  /// 全屏时视频铺满整屏，右侧栏隐藏。
+  Widget childPadSplit() {
+    final full = isFullScreen;
+    final double videoHeight = maxHeight - padding.vertical;
+
+    // 右侧栏宽度：固定值 + 安全边界（不超过屏宽一半，最小 240）
+    final double sideWidth = full
+        ? 0
+        : clampDouble(
+            Pref.padSplitSideWidth,
+            240,
+            maxWidth * 0.5,
+          );
+    final videoWidth = full ? maxWidth : maxWidth - sideWidth - padding.horizontal;
+
+    // 填充模式：自适应铺满左侧（裁剪边缘）或保持 16:9 原比例
+    final VideoFitType forcedFit = Pref.padSplitAdaptiveVideo
+        ? VideoFitType.cover
+        : VideoFitType.contain;
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: videoWidth,
+          height: videoHeight,
+          child: videoPlayer(
+            width: videoWidth,
+            height: videoHeight,
+            forcedVideoFit: forcedFit,
+          ),
+        ),
+        Offstage(
+          offstage: full,
+          child: SizedBox(
+            width: sideWidth,
+            height: maxHeight - padding.top,
+            child: MiniScaffold(
+              key: videoDetailController.childKey,
+              body: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  buildTabBar(introText: '详情/推荐'),
+                  Expanded(
+                    child: tabBarView(
+                      controller: videoDetailController.tabCtr,
+                      children: [
+                        videoIntro(
+                          width: sideWidth,
+                          height: maxHeight,
+                        ),
+                        if (videoDetailController.showReply) videoReplyPanel(),
+                        if (_shouldShowSeasonPanel) seasonPanel,
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget childSplit(double ratio, {String? introText}) {
     final double videoHeight = maxHeight - padding.vertical;
     final double width = videoHeight * ratio;
@@ -1228,6 +1296,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     required double width,
     required double height,
     bool isPipMode = false,
+    VideoFitType? forcedVideoFit,
   }) => popScope(
     key: videoDetailController.videoPlayerKey,
     canPop:
@@ -1248,6 +1317,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
               plPlayerController: plPlayerController!,
               videoDetailController: videoDetailController,
               introController: introController,
+              forcedVideoFit: forcedVideoFit,
               headerControl: HeaderControl(
                 key: videoDetailController.headerCtrKey,
                 isPortrait: isPortrait,
@@ -1476,7 +1546,11 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     );
   }
 
-  Widget videoPlayer({required double width, required double height}) {
+  Widget videoPlayer({
+    required double width,
+    required double height,
+    VideoFitType? forcedVideoFit,
+  }) {
     final isFullScreen = this.isFullScreen;
     return Stack(
       clipBehavior: Clip.none,
@@ -1488,7 +1562,11 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
           ),
         ),
 
-        plPlayer(width: width, height: height),
+        plPlayer(
+          width: width,
+          height: height,
+          forcedVideoFit: forcedVideoFit,
+        ),
 
         Obx(() {
           if (!videoDetailController.autoPlay) {

@@ -114,6 +114,19 @@ List<SettingsModel> get playSettings => [
     setKey: SettingBoxKey.enablePadSplit,
     defaultVal: true,
   ),
+  NormalModel(
+    getTitle: () => '分栏右侧栏宽度：${Pref.padSplitSideWidth.round()}',
+    subtitle: '横屏分栏时右侧栏的固定宽度，左侧全部留给视频',
+    leading: const Icon(Icons.view_sidebar_outlined),
+    onTap: _showPadSplitSideWidthDialog,
+  ),
+  const SwitchModel(
+    title: '分栏视频自适应铺满',
+    subtitle: '开启则视频填满左侧区域（边缘可能裁剪），关闭则保持 16:9 原比例',
+    leading: Icon(Icons.aspect_ratio_outlined),
+    setKey: SettingBoxKey.padSplitAdaptiveVideo,
+    defaultVal: false,
+  ),
   const SwitchModel(
     title: '左右侧滑动调节亮度/音量',
     leading: Icon(MdiIcons.tuneVerticalVariant),
@@ -470,6 +483,28 @@ Future<void> _showFullScreenModeDialog(
   );
   if (res != null) {
     await GStorage.setting.put(SettingBoxKey.fullScreenMode, res.index);
+    setState();
+  }
+}
+
+Future<void> _showPadSplitSideWidthDialog(
+  BuildContext context,
+  VoidCallback setState,
+) async {
+  final res = await showDialog<double>(
+    context: context,
+    builder: (context) => SliderDialog(
+      title: const Text('分栏右侧栏宽度'),
+      min: 240.0,
+      max: 640.0,
+      divisions: 40,
+      precise: 0,
+      value: Pref.padSplitSideWidth,
+      suffix: 'px',
+    ),
+  );
+  if (res != null) {
+    await GStorage.setting.put(SettingBoxKey.padSplitSideWidth, res);
     setState();
   }
 }

@@ -800,6 +800,16 @@ abstract final class Pref {
   static bool get enablePadSplit =>
       _setting.get(SettingBoxKey.enablePadSplit, defaultValue: true);
 
+  /// 平板横屏分栏右侧栏宽度（逻辑像素），默认 400
+  static double get padSplitSideWidth {
+    final value = _setting.get(SettingBoxKey.padSplitSideWidth);
+    return value is num ? value.toDouble() : 400.0;
+  }
+
+  /// 平板横屏分栏视频填充模式：true 自适应铺满左侧（可裁剪），false 保持 16:9 原比例
+  static bool get padSplitAdaptiveVideo =>
+      _setting.get(SettingBoxKey.padSplitAdaptiveVideo, defaultValue: false);
+
   static bool get fullScreenGestureReverse =>
       _setting.get(SettingBoxKey.fullScreenGestureReverse, defaultValue: false);
 
