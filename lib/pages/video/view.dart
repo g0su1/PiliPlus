@@ -128,6 +128,10 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
   /// 平板且横屏，启用分栏布局（全屏由 childSplit 内部处理）
   bool get usePadSplit => enablePadSplit && DeviceUtils.isTablet && !isPortrait;
 
+  /// 平板分栏右栏固定提供「评论」标签，不受「显示视频评论/番剧评论」开关影响
+  bool get _forcePadSplitReply =>
+      DeviceUtils.isTablet && videoDetailController.plPlayerController.enablePadSplit;
+
   /// 平板横屏分栏页：右侧栏固定宽度，左侧视频自适应占满剩余空间
   Widget get childWhenPadSplit => Obx(() {
     final full = isFullScreen;
@@ -183,7 +187,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
       hideSystemBar();
     }
 
-    if (videoDetailController.showReply) {
+    if (videoDetailController.showReply || _forcePadSplitReply) {
       _videoReplyController = Get.put(
         VideoReplyController(heroTag: heroTag),
         tag: heroTag,
@@ -846,7 +850,11 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   // 平板上评论放最右：详情/推荐 → 播放列表 → 评论
-                  buildTabBar(introText: '详情/推荐', replyAtEnd: true),
+                  buildTabBar(
+                    introText: '详情/推荐',
+                    replyAtEnd: true,
+                    forceReply: true,
+                  ),
                   Expanded(
                     child: tabBarView(
                       controller: videoDetailController.tabCtr,
@@ -856,7 +864,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
                           height: maxHeight,
                         ),
                         if (_shouldShowSeasonPanel) seasonPanel,
-                        if (videoDetailController.showReply) videoReplyPanel(),
+                        videoReplyPanel(),
                       ],
                     ),
                   ),
@@ -1398,8 +1406,9 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     bool showIntro = true,
     VoidCallback? onTap,
     bool replyAtEnd = false,
+    bool forceReply = false,
   }) {
-    final showReply = videoDetailController.showReply;
+    final showReply = forceReply || videoDetailController.showReply;
     final tabs = [
       if (showIntro)
         videoDetailController.isFileSource ? '离线视频' : introText ?? '简介',
