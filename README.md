@@ -5,16 +5,9 @@
 
 
 <div align="center">
-    <h1>PiliPlus</h1>
-<div align="center">
-
-中文 | [English](README.en.md)
-
-![GitHub repo size](https://img.shields.io/github/repo-size/bggRGjQaUbCoE/PiliPlus) 
-![GitHub Repo stars](https://img.shields.io/github/stars/bggRGjQaUbCoE/PiliPlus) 
-![GitHub all releases](https://img.shields.io/github/downloads/bggRGjQaUbCoE/PiliPlus/total) 
-</div>
-    <p>使用Flutter开发的BiliBili第三方客户端</p>
+    <h1>PiliPlusPlus</h1>
+    <p>使用 Flutter 开发的 BiliBili 第三方客户端</p>
+    <p>当前版本：2.3.0（versionCode 13，arm64-v8a）</p>
     
 <img src="assets/screenshots/510shots_so.png" width="32%" alt="home" />
 <img src="assets/screenshots/174shots_so.png" width="32%" alt="home" />
@@ -35,8 +28,6 @@
 - [x] Windows
 - [x] Linux
 
-[![Packaging status](https://repology.org/badge/vertical-allrepos/piliplus.svg)](https://repology.org/project/piliplus/versions)
-
 ## refactor
 
 - [ ] gRPC [wip]
@@ -48,13 +39,9 @@
 - [x] 编辑动态
 - [x] DLNA 投屏
 - [x] 离线缓存/播放
-- [x] 移动端支持点击弹幕悬停，点赞、复制、举报 by [@My-Responsitories](https://github.com/My-Responsitories)
-- [x] 播放音频
+- [x] 移动端支持点击弹幕悬停，点赞、复制、举报- [x] 播放音频
 - [x] 跳过番剧片头/片尾
-- [x] 安卓端 `loudnorm` 适配 by [@My-Responsitories](https://github.com/My-Responsitories)
-- [x] Win/Mac 支持极验、短信登录 by [@My-Responsitories](https://github.com/My-Responsitories)
-- [x] 视频截取动图 by [@My-Responsitories](https://github.com/My-Responsitories)
-- [x] AI 原声翻译
+- [x] 安卓端 `loudnorm` 适配- [x] Win/Mac 支持极验、短信登录- [x] 视频截取动图- [x] AI 原声翻译
 - [x] SuperChat
 - [x] 播放课堂视频
 - [x] 发起投票
@@ -73,11 +60,9 @@
 - [x] 稍后再看 ~~`未看`~~ / `未看完` / ~~`已看完`~~ 分类
 - [x] WebDAV 备份/恢复设置
 - [x] 保存评论/动态
-- [x] 高级弹幕 by [@My-Responsitories](https://github.com/My-Responsitories)
-- [x] 取消/置顶评论
+- [x] 高级弹幕- [x] 取消/置顶评论
 - [x] 记笔记
-- [x] 多账号支持 by [@My-Responsitories](https://github.com/My-Responsitories)
-- [x] 屏蔽带货动态/评论
+- [x] 多账号支持- [x] 屏蔽带货动态/评论
 - [x] 互动视频
 - [x] 发评/动态反诈
 - [x] 高能进度条
@@ -213,43 +198,32 @@
 
 <br/>
 
-## 下载
+## 最近版本变更
 
-可以从 [Releases](https://github.com/bggRGjQaUbCoE/PiliPlus/releases) 下载，或克隆仓库拉取代码后在本地编译。
+| 版本 | 变更内容 |
+|---|---|
+| 2.3.0 (13) | 基础依赖统一升级：Flutter 3.47.9、Gradle 9.8.1、AGP 9.4.1、Kotlin 2.4.20、compileSdk/targetSdk 37、JDK 17；中版本升级 |
+| 2.2.8 (12) | 自动点赞开关、关注角标计数口径调整 |
+| 2.2.7 (11) | 平板横屏分栏 + 双击暂停开关；离线缓存播放复用本地跳广三态弹窗 |
+| 2.2.6 (10) | 本地跳广严格模式（中插口播联合判定）、分析弹窗；竖屏流播放期间保持屏幕常亮 |
+| 2.2.5 | 横屏控件与分栏交互修复、独立功能分支迭代 |
 
-<br/>
+---
+
+## 构建
+
+统一构建环境：Flutter 3.47.9、Dart 3.13.7、JDK 17、Android SDK Platform 37、Gradle 9.8.1（wrapper 已内置）。
+
+```bash
+export JAVA_HOME=/path/to/jdk17
+export ANDROID_HOME=/path/to/android-sdk
+flutter pub get
+flutter build apk --release --target-platform android-arm64
+# 产物：build/app/outputs/flutter-apk/app-release.apk
+```
+
+---
 
 ## 声明
 
-此项目（PiliPlus）是个人为了兴趣而开发，仅用于学习和测试，请于下载后24小时内删除。
-所用API皆从官方网站收集，不提供任何破解内容。
-在此致敬原作者：[guozhigq/pilipala](https://github.com/guozhigq/pilipala)
-在此致敬上游作者：[orz12/PiliPalaX](https://github.com/orz12/PiliPalaX)
-本仓库做了更激进的修改，感谢原作者的开源精神。
-
-感谢使用
-
-
-<br/>
-
-## 致谢
-
-- [bilibili-API-collect](https://github.com/SocialSisterYi/bilibili-API-collect)
-- [flutter_meedu_videoplayer](https://github.com/zezo357/flutter_meedu_videoplayer)
-- [media-kit](https://github.com/media-kit/media-kit)
-- [dio](https://pub.dev/packages/dio)
-- 等等
-
-<br/>
-<br/>
-<br/>
-
-## Star History
-
-<a href="https://star-history.dera.page/#bggRGjQaUbCoE/PiliPlus&Date">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://star-history.dera.page/svg?repos=bggRGjQaUbCoE/PiliPlus&type=Date&theme=dark" />
-   <source media="(prefers-color-scheme: light)" srcset="https://star-history.dera.page/svg?repos=bggRGjQaUbCoE/PiliPlus&type=Date" />
-   <img alt="Star History Chart" src="https://star-history.dera.page/svg?repos=bggRGjQaUbCoE/PiliPlus&type=Date" />
- </picture>
-</a>
+仅用于学习与自用，所用 API 均来自公开站点，不提供任何破解内容；与哔哩哔哩官方无关。

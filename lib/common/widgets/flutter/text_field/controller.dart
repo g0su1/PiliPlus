@@ -24,7 +24,6 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 ///
-/// created by bggRGjQaUbCoE on 2025/6/27
 ///
 
 enum RichTextType { text, composing, at, emoji, vote, common, latex }

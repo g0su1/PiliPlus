@@ -213,7 +213,7 @@ class TextSelectionGestureDetectorBuilder {
       offset,
     );
     final TextSelection selection = renderEditable.selection!;
-    // bggRGjQaUbCoE on select
+    // on select
     final TextSelection nextSelection = selection.copyWith(
       extentOffset: controller.tapOffsetSimple(tappedPosition.offset),
     );
@@ -2307,7 +2307,7 @@ class TextSelectionOverlay {
       handleTargetGlobal,
     );
 
-    // bggRGjQaUbCoE right drag
+    // right drag
     position = controller.dragOffset(position);
 
     final TextSelection newSelection;
@@ -2452,7 +2452,7 @@ class TextSelectionOverlay {
       handleTargetGlobal,
     );
 
-    // bggRGjQaUbCoE single drag, left drag
+    // single drag, left drag
     position = controller.dragOffset(position);
 
     final TextSelection newSelection;

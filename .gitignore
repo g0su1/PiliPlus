@@ -152,3 +152,6 @@ dist
 test*
 !/test/
 !/test/**
+
+# WorkBuddy local data
+.workbuddy/

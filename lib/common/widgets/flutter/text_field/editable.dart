@@ -2221,7 +2221,7 @@ class RenderEditable extends RenderBox
     int baseOffset = fromPosition.offset;
     int extentOffset = toPosition?.offset ?? fromPosition.offset;
 
-    // bggRGjQaUbCoE tap
+    // tap
     if (toPosition == null) {
       baseOffset = controller.tapOffset(
         baseOffset,
@@ -2286,7 +2286,7 @@ class RenderEditable extends RenderBox
         : getWordAtOffset(toPosition);
     final bool isFromWordBeforeToWord = fromWord.start < toWord.end;
 
-    // bggRGjQaUbCoE longpress
+    // longpress
     var startOffset = isFromWordBeforeToWord
         ? fromWord.baseOffset
         : toWord.baseOffset;
@@ -2318,7 +2318,7 @@ class RenderEditable extends RenderBox
       localPos - _paintOffset,
     );
 
-    // bggRGjQaUbCoE ios tap
+    // ios tap
     final newOffset = controller.tapOffset(
       position.offset,
       textPainter: _textPainter,

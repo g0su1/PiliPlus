@@ -2512,7 +2512,7 @@ class EditableTextState extends State<EditableText>
     if (selection.isCollapsed || widget.obscureText) {
       return;
     }
-    // bggRGjQaUbCoE copySelection
+    // copySelection
     final String text =
         widget.controller.getSelectionText(selection) ??
         selection.textInside(textEditingValue.text);
@@ -2556,7 +2556,7 @@ class EditableTextState extends State<EditableText>
     if (selection.isCollapsed) {
       return;
     }
-    // bggRGjQaUbCoE cutSelection
+    // cutSelection
     final String text =
         widget.controller.getSelectionText(selection) ??
         selection.textInside(textEditingValue.text);
@@ -2624,7 +2624,7 @@ class EditableTextState extends State<EditableText>
         .copyWith(selection: .collapsed(offset: lastSelectionIndex));
     final newValue = collapsedTextEditingValue.replaced(selection, text);
 
-    // bggRGjQaUbCoE _pasteText
+    // _pasteText
     widget.controller.syncRichText(
       selection.isCollapsed
           ? TextEditingDeltaInsertion(
@@ -3783,7 +3783,7 @@ class EditableTextState extends State<EditableText>
           ),
         );
 
-        // bggRGjQaUbCoE ios single long press
+        // ios single long press
         _lastTextPosition = widget.controller.dragOffset(_lastTextPosition!);
 
         renderEditable.setFloatingCursor(
@@ -5662,7 +5662,7 @@ class EditableTextState extends State<EditableText>
     final TextEditingValue oldValue = _value;
     final TextEditingValue newValue;
 
-    // bggRGjQaUbCoE _replaceText
+    // _replaceText
     if (intent.replacementText.isEmpty) {
       widget.controller.syncRichText(
         TextEditingDeltaDeletion(
@@ -5766,7 +5766,7 @@ class EditableTextState extends State<EditableText>
 
     bringIntoView(intent.newSelection.extent);
 
-    // bggRGjQaUbCoE keyboard
+    // keyboard
     TextSelection newSelection = intent.newSelection;
     if (newSelection.isCollapsed) {
       newSelection = widget.controller.keyboardOffset(newSelection);
