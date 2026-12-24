@@ -68,7 +68,12 @@ List<SettingsModel> get dynSettings => [
     items: DynamicsTabType.values.take(4),
     onSelected: (value, setState) => GStorage.setting
         .put(SettingBoxKey.defaultDynamicType, value.index)
-        .whenComplete(setState),
+        .whenComplete(() {
+          setState();
+          if (Get.isRegistered<MainController>()) {
+            Get.find<MainController>().getUnreadDynamic();
+          }
+        }),
   ),
   SwitchModel(
     title: '显示动态互动内容',

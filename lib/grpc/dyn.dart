@@ -32,10 +32,11 @@ abstract final class DynGrpc {
   //   );
   // }
 
-  static Future<int?> dynRed() async {
+  /// [tab] 1: 综合页, 2: 视频页(投稿)
+  static Future<int?> dynRed([int tab = 1]) async {
     final res = await GrpcReq.request(
       GrpcUrl.dynRed,
-      DynRedReq(tabOffset: [TabOffset(tab: 1)]),
+      DynRedReq(tabOffset: [TabOffset(tab: tab)]),
       DynRedReply.fromBuffer,
     );
     return res.dataOrNull?.dynRedItem.count.toInt();

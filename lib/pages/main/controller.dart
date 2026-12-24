@@ -6,6 +6,7 @@ import 'package:PiliPlus/grpc/dyn.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/http/msg.dart';
 import 'package:PiliPlus/models/common/dynamic/dynamic_badge_mode.dart';
+import 'package:PiliPlus/models/common/dynamic/dynamics_type.dart';
 import 'package:PiliPlus/models/common/home_tab_type.dart';
 import 'package:PiliPlus/models/common/msg/msg_unread_type.dart';
 import 'package:PiliPlus/models/common/nav_bar_config.dart';
@@ -198,7 +199,9 @@ class MainController extends GetxController
     if (!accountService.isLogin.value || !hasDyn) {
       return;
     }
-    DynGrpc.dynRed().then((res) {
+    // 按动态默认展示 tab 取红点计数：投稿页只统计视频更新，不含番剧/专栏
+    final tab = Pref.defaultDynamicType == DynamicsTabType.video ? 2 : 1;
+    DynGrpc.dynRed(tab).then((res) {
       if (res != null) {
         setDynCount(res);
       }

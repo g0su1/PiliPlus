@@ -76,6 +76,13 @@ List<SettingsModel> get playSettings => [
     defaultVal: false,
   ),
   const SwitchModel(
+    title: '自动点赞',
+    subtitle: '关注UP主视频播放超50%自动点赞，未关注超75%自动点赞',
+    leading: Icon(Icons.thumb_up_alt_outlined),
+    setKey: SettingBoxKey.autoLikeEnable,
+    defaultVal: false,
+  ),
+  const SwitchModel(
     title: '全屏显示锁定按钮',
     leading: Icon(Icons.lock_outline),
     setKey: SettingBoxKey.showFsLockBtn,

@@ -210,8 +210,34 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     }
   }
 
+  String? _autoLikeKey;
+  bool _autoLiking = false;
+
   void positionListener(Duration position) {
     videoDetailController.playedTime = position;
+    _checkAutoLike(position);
+  }
+
+  Future<void> _checkAutoLike(Duration position) async {
+    if (!Pref.autoLikeEnable || _autoLiking) return;
+    if (!videoDetailController.isUgc) return;
+    final ctr = ugcIntroController;
+    if (!ctr.isLogin || ctr.hasLike.value || ctr.hasDislike.value) return;
+    final duration = plPlayerController?.durationInMilliseconds ?? 0;
+    if (duration <= 0) return;
+    final ratio = position.inMilliseconds / duration;
+    // 关注UP主超50%，未关注超75%
+    final isFollow = (ctr.followStatus.value.attribute ?? 0) != 0;
+    if (ratio < (isFollow ? 0.5 : 0.75)) return;
+    final key = '${ctr.bvid}:${videoDetailController.cid.value}';
+    if (_autoLikeKey == key) return;
+    _autoLikeKey = key;
+    _autoLiking = true;
+    try {
+      await ctr.actionLikeVideo();
+    } finally {
+      _autoLiking = false;
+    }
   }
 
   @override
