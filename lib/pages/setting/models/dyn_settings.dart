@@ -71,7 +71,9 @@ List<SettingsModel> get dynSettings => [
         .whenComplete(() {
           setState();
           if (Get.isRegistered<MainController>()) {
-            Get.find<MainController>().getUnreadDynamic();
+            Get.find<MainController>()
+              ..currentDynType = value
+              ..getUnreadDynamic();
           }
         }),
   ),

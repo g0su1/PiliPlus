@@ -1,8 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:PiliPlus/common/widgets/view_safe_area.dart';
-import 'package:PiliPlus/grpc/dyn.dart';
+import 'package:PiliPlus/http/dynamics.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/http/msg.dart';
 import 'package:PiliPlus/models/common/dynamic/dynamic_badge_mode.dart';
@@ -10,6 +11,7 @@ import 'package:PiliPlus/models/common/dynamic/dynamics_type.dart';
 import 'package:PiliPlus/models/common/home_tab_type.dart';
 import 'package:PiliPlus/models/common/msg/msg_unread_type.dart';
 import 'package:PiliPlus/models/common/nav_bar_config.dart';
+import 'package:PiliPlus/models/dynamics/result.dart';
 import 'package:PiliPlus/pages/dynamics/controller.dart';
 import 'package:PiliPlus/pages/home/controller.dart';
 import 'package:PiliPlus/pages/mine/view.dart';
@@ -49,6 +51,11 @@ class MainController extends GetxController
   late bool hasDyn = false;
   late final dynamicController = Get.putOrFind(DynamicsController.new);
 
+  /// 当前关注的动态子 tab 类型（跟随动态页 tab 切换或默认 tab 设置）
+  late DynamicsTabType currentDynType = Pref.defaultDynamicType;
+  Map<String, String> _dynBaselines = {};
+  int _dynQuerySeq = 0;
+
   late bool hasHome = false;
   late final homeController = Get.putOrFind(HomeController.new);
 
@@ -78,6 +85,8 @@ class MainController extends GetxController
     }
 
     setNavBarConfig();
+    _loadDynBaselines();
+    dynamicController.tabController.addListener(_onDynTabChanged);
 
     controller = mainTabBarView
         ? TabController(
@@ -196,16 +205,120 @@ class MainController extends GetxController
   }
 
   void getUnreadDynamic() {
-    if (!accountService.isLogin.value || !hasDyn) {
+    if (dynamicBadgeMode == DynamicBadgeMode.hidden ||
+        !accountService.isLogin.value ||
+        !hasDyn) {
       return;
     }
-    // 按动态默认展示 tab 取红点计数：投稿页只统计视频更新，不含番剧/专栏
-    final tab = Pref.defaultDynamicType == DynamicsTabType.video ? 2 : 1;
-    DynGrpc.dynRed(tab).then((res) {
-      if (res != null) {
-        setDynCount(res);
+    // 按当前关注的子 tab 类型查询该类型未读：投稿只统计投稿，不混番剧/专栏
+    _queryUnreadDynFor(currentDynType);
+  }
+
+  void _loadDynBaselines() {
+    final raw = GStorage.setting.get(SettingBoxKey.dynReadBaselines);
+    if (raw is String && raw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          _dynBaselines = {
+            for (final e in decoded.entries) e.key.toString(): e.value.toString(),
+          };
+        }
+      } catch (_) {}
+    }
+  }
+
+  void _persistBaselines() {
+    GStorage.setting.put(
+      SettingBoxKey.dynReadBaselines,
+      jsonEncode(_dynBaselines),
+    );
+  }
+
+  String? _itemId(DynamicItemModel item) {
+    final id = item.idStr?.toString();
+    if (id != null && id.isNotEmpty) return id;
+    return item.basic?.commentIdStr;
+  }
+
+  /// 将某子类型的已读基线推进到当前列表顶部（用户已在该子 tab 浏览过）
+  void _markDynTypeReadFromList(DynamicsTabType type) {
+    if (type != currentDynType) return;
+    final list = dynamicController.controller?.loadingState.value.data;
+    if (list != null && list.isNotEmpty) {
+      final id = _itemId(list.first);
+      if (id != null && id.isNotEmpty) {
+        _dynBaselines[type.name] = id;
+        _persistBaselines();
       }
-    });
+    }
+  }
+
+  void _onDynTabChanged() {
+    final tabCtr = dynamicController.tabController;
+    if (tabCtr.indexIsChanging) return;
+    final index = tabCtr.index;
+    if (index < 0 || index >= DynamicsTabType.values.length) return;
+    final type = DynamicsTabType.values[index];
+    if (type == currentDynType) return;
+    currentDynType = type;
+    if (_isOnDynamicsTab) {
+      // 正在动态页查看该子 tab：视为已读当前列表，底栏不再亮角标
+      _markDynTypeReadFromList(type);
+      setDynCount();
+    } else {
+      getUnreadDynamic();
+    }
+  }
+
+  bool get _isOnDynamicsTab =>
+      hasDyn &&
+      selectedIndex.value < navigationBars.length &&
+      navigationBars[selectedIndex.value] == NavigationBarType.dynamics;
+
+  Future<void> _queryUnreadDynFor(DynamicsTabType type) async {
+    final seq = ++_dynQuerySeq;
+    final useType =
+        type == DynamicsTabType.up && dynamicController.hostMid <= 0
+        ? DynamicsTabType.all
+        : type;
+    final res = await DynamicsHttp.followDynamic(
+      type: useType,
+      hostMid: useType == DynamicsTabType.up ? dynamicController.hostMid : null,
+    );
+    if (seq != _dynQuerySeq) return;
+    final data = res.dataOrNull;
+    if (data == null) return; // 拉取失败不清空原角标，避免误消失
+
+    final items = data.items ?? [];
+    final ids = [
+      for (final e in items)
+        if (_itemId(e) case final id? when id.isNotEmpty) id,
+    ];
+    if (ids.isEmpty) {
+      setDynCount(0);
+      return;
+    }
+
+    final savedBaseline = _dynBaselines[type.name];
+    int count;
+    if (savedBaseline == null) {
+      // 首次/升级后尚无本地基线：优先用服务端新动态数，并落盘基线
+      count = data.updateNum ?? 0;
+      _dynBaselines[type.name] = ids.first;
+      _persistBaselines();
+    } else {
+      final idx = ids.indexOf(savedBaseline);
+      // 找到基线：基线之前的条数即该类型未读；未找到：首屏新内容超过基线
+      count = idx >= 0 ? idx : ids.length;
+    }
+
+    // 用户正停留在动态页时，当前类型已读，底栏不显示数字
+    if (_isOnDynamicsTab) {
+      setDynCount(0);
+    } else {
+      setDynCount(count);
+    }
   }
 
   void setDynCount([int count = 0]) {
@@ -298,12 +411,19 @@ class MainController extends GetxController
     feedBack();
 
     final currentNav = navigationBars[value];
+    final prevNav = navigationBars[selectedIndex.value];
     if (value != selectedIndex.value) {
       selectedIndex.value = value;
       if (mainTabBarView) {
         controller.animateTo(value);
       } else {
         controller.jumpToPage(value);
+      }
+      if (prevNav == NavigationBarType.dynamics &&
+          currentNav != NavigationBarType.dynamics) {
+        // 离开动态页：把正在查看的子类型基线推进到当前列表顶部，再按该类型重算未读
+        _markDynTypeReadFromList(currentDynType);
+        getUnreadDynamic();
       }
       if (currentNav == NavigationBarType.home) {
         checkDefaultSearch();
@@ -352,6 +472,7 @@ class MainController extends GetxController
 
   @override
   void onClose() {
+    dynamicController.tabController.removeListener(_onDynTabChanged);
     barOffset?.close();
     controller.dispose();
     super.onClose();

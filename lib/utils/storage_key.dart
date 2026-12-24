@@ -67,6 +67,7 @@ abstract final class SettingBoxKey {
       replySortType = 'replySortType',
       reply2SortType = 'reply2SortType',
       defaultDynamicType = 'defaultDynamicType',
+      dynReadBaselines = 'dynReadBaselines',
       showDynInteraction = 'showDynInteraction',
       enableHotKey = 'enableHotKey',
       enableSearchRcmd = 'enableSearchRcmd',

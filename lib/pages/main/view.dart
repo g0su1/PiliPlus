@@ -393,7 +393,7 @@ class _MainAppState extends PopScopeState<MainApp>
               return Badge(
                 isLabelVisible: dynCount > 0,
                 label: _mainController.dynamicBadgeMode == .number
-                    ? Text(dynCount.toString())
+                    ? Text(dynCount > 99 ? '99+' : dynCount.toString())
                     : null,
                 padding: const .symmetric(horizontal: 6),
                 child: icon,

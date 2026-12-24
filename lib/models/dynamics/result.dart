@@ -17,6 +17,7 @@ class DynamicsDataModel {
   List<DynamicItemModel>? items;
   String? offset;
   int? total;
+  int? updateNum;
   bool? loadNext;
 
   static String _getMatchText(DynamicItemModel item) {
@@ -92,6 +93,7 @@ class DynamicsDataModel {
 
     offset = json['offset'];
     total = safeToInt(json['total']);
+    updateNum = safeToInt(json['update_num']);
   }
 }
 
