@@ -14,11 +14,24 @@ const double kGripRefreshBallScrollOpacity = 0.35;
 /// 球外缘与屏幕左右边缘的距离
 const double kGripRefreshBallEdgeInset = 4.0;
 
-enum _GripZone { top, middle, bottom }
+class _PointerTrack {
+  _PointerTrack({
+    required this.startLocalY,
+    required this.oneHand,
+    required this.isLeft,
+    required this.onBall,
+  });
+
+  final double startLocalY;
+  bool oneHand;
+  final bool isLeft;
+  final bool onBall;
+  double maxDeltaY = 0;
+}
 
 /// 基于触摸坐标、屏幕尺寸与最近一次触控边距推断单手握姿，
-/// 在屏幕边缘渲染刷新悬浮球；位置锁定，仅换手或连续靠上/靠下才更新。
-/// 球常驻首页，上下滑动时降低透明度。
+/// 在屏幕边缘渲染刷新悬浮球；球常驻首页，上下滑动时降低透明度。
+/// 纵向位置由「同一高度带连续滑动 3 次」触发更新，换手立即镜像。
 class GripRefreshBall extends StatefulWidget {
   const GripRefreshBall({
     super.key,
@@ -36,8 +49,14 @@ class GripRefreshBall extends StatefulWidget {
 }
 
 class _GripRefreshBallState extends State<GripRefreshBall> {
-  /// 连续靠上/靠下多少次才调整纵向档位
-  static const int kVerticalStreakThreshold = 3;
+  /// 同一高度带连续滑动多少次才把球移到该位置
+  static const int kSwipeStreakThreshold = 3;
+
+  /// 判定为「同一位置」的纵向容差（占屏高比例）
+  static const double kSamePositionTolerance = 0.18;
+
+  /// 判定为一次有效滑动的最小垂直位移（逻辑像素）
+  static const double kSwipeMinDistance = 24;
 
   /// 单手握持判定阈值：最近触控边距不超过屏宽的比例
   static const double kOneHandEdgeRatio = 0.30;
@@ -45,16 +64,17 @@ class _GripRefreshBallState extends State<GripRefreshBall> {
   /// 已记忆的球心（屏幕坐标系）；null 时停靠在右侧中部默认位置
   Offset? _anchorCenter;
   bool? _isLeftHand;
-  _GripZone _zone = .middle;
-  int _upperStreak = 0;
-  int _lowerStreak = 0;
+
+  /// 连续同位置滑动的样本与基准高度比例
+  double? _streakAnchorRatio;
+  final List<double> _streakSamples = [];
 
   /// 上下滑动期间降低透明度
   bool _isScrolling = false;
   Timer? _scrollIdleTimer;
 
-  /// 当前按下的触控点，用于区分单手与多指
-  final Set<int> _activePointers = {};
+  /// 当前按下的触控轨迹，用于区分单手/多指与有效滑动
+  final Map<int, _PointerTrack> _tracks = {};
 
   /// 本组件左上角在屏幕坐标系中的位置
   Offset? _origin;
@@ -64,32 +84,37 @@ class _GripRefreshBallState extends State<GripRefreshBall> {
     _origin = box?.localToGlobal(Offset.zero);
   }
 
-  bool _isOnBall(Offset localPoint) {
+  bool _isOnBall(Offset screenPoint) {
     final center = _anchorCenter ?? _defaultCenter(context);
-    final origin = _origin;
-    if (origin == null) return false;
-    return (localPoint + origin - center).distance <=
+    return (screenPoint - center).distance <=
         kGripRefreshBallDiameter / 2 + 8;
   }
 
-  _GripZone _zoneOf(double ratio) {
-    if (ratio < 0.32) return .top;
-    if (ratio > 0.72) return .bottom;
-    return .middle;
+  void _resetStreak() {
+    _streakAnchorRatio = null;
+    _streakSamples.clear();
   }
 
   Offset _defaultCenter(BuildContext context) => _computeCenter(
-    size: MediaQuery.sizeOf(context),
-    padding: MediaQuery.viewPaddingOf(context),
-    isLeft: false,
-    zone: .middle,
-  );
+        size: MediaQuery.sizeOf(context),
+        padding: MediaQuery.viewPaddingOf(context),
+        isLeft: false,
+        y: _defaultMiddleY(context),
+      );
+
+  double _defaultMiddleY(BuildContext context) {
+    const radius = kGripRefreshBallDiameter / 2;
+    final padding = MediaQuery.viewPaddingOf(context);
+    final topLimit = padding.top + radius + 8;
+    final bottomLimit = MediaQuery.sizeOf(context).height - padding.bottom - radius - 8;
+    return (topLimit + math.max(topLimit, bottomLimit)) / 2;
+  }
 
   Offset _computeCenter({
     required Size size,
     required EdgeInsets padding,
     required bool isLeft,
-    required _GripZone zone,
+    required double y,
   }) {
     const radius = kGripRefreshBallDiameter / 2;
     final x = isLeft
@@ -97,17 +122,10 @@ class _GripRefreshBallState extends State<GripRefreshBall> {
         : size.width - kGripRefreshBallEdgeInset - radius;
     final topLimit = padding.top + radius + 8;
     final bottomLimit = size.height - padding.bottom - radius - 8;
-    final usable = math.max(0.0, bottomLimit - topLimit);
-    final y = clampDouble(
-      switch (zone) {
-        .top => topLimit + usable * 0.15,
-        .middle => topLimit + usable * 0.55,
-        .bottom => topLimit + usable * 0.88,
-      },
-      topLimit,
-      bottomLimit,
+    return Offset(
+      x,
+      clampDouble(y, topLimit, math.max(topLimit, bottomLimit)),
     );
-    return Offset(x, y);
   }
 
   bool _onUserScroll(UserScrollNotification notification) {
@@ -129,98 +147,100 @@ class _GripRefreshBallState extends State<GripRefreshBall> {
 
   void _handlePointerDown(PointerDownEvent event) {
     if (!widget.enabled || event.kind != PointerDeviceKind.touch) return;
-    _activePointers.add(event.pointer);
     _updateOrigin();
-    // 点击悬浮球本身时不重新定位，避免抬起时球移位导致点击丢失
-    if (_isOnBall(event.localPosition)) return;
-
     final origin = _origin;
     if (origin == null) return;
 
     final size = MediaQuery.sizeOf(context);
     final padding = MediaQuery.viewPaddingOf(context);
     final point = event.localPosition + origin;
-
     final leftMargin = point.dx;
     final rightMargin = size.width - point.dx;
     final nearestEdgeMargin = math.min(
       math.min(leftMargin, rightMargin),
       math.min(point.dy, size.height - point.dy),
     );
+    final onBall = _isOnBall(point);
+    final oneHand = _tracks.isEmpty &&
+        !onBall &&
+        nearestEdgeMargin <= size.width * kOneHandEdgeRatio;
 
-    // 单手握持判定：单指且触摸落在靠边区域（屏宽 30% 内）
-    if (_activePointers.length > 1 ||
-        nearestEdgeMargin > size.width * kOneHandEdgeRatio) {
-      return;
+    // 多指落下时，取消所有活跃轨迹的单手资格
+    if (!oneHand) {
+      for (final track in _tracks.values) {
+        track.oneHand = false;
+      }
     }
 
     final isLeft = leftMargin <= rightMargin;
-    final touchZone = _zoneOf(point.dy / size.height);
+    _tracks[event.pointer] = _PointerTrack(
+      startLocalY: event.localPosition.dy,
+      oneHand: oneHand,
+      isLeft: isLeft,
+      onBall: onBall,
+    );
 
-    if (_isLeftHand == null) {
-      // 首次单手握持：确定左右手与初始纵向档位，球贴边停靠
+    // 首次单手握持或换手：立即把球镜像到对应侧，纵向位置保持不动
+    if (oneHand && _isLeftHand != isLeft) {
       _isLeftHand = isLeft;
-      _zone = touchZone;
-      _upperStreak = 0;
-      _lowerStreak = 0;
+      _resetStreak();
       _anchorCenter = _computeCenter(
         size: size,
         padding: padding,
         isLeft: isLeft,
-        zone: _zone,
+        y: _anchorCenter?.dy ?? _defaultMiddleY(context),
       );
-    } else if (_isLeftHand != isLeft) {
-      // 检测到换手：镜像到另一侧，保持原纵向档位
-      _isLeftHand = isLeft;
-      _upperStreak = 0;
-      _lowerStreak = 0;
-      _anchorCenter = _computeCenter(
-        size: size,
-        padding: padding,
-        isLeft: isLeft,
-        zone: _zone,
-      );
-    } else {
-      // 同手：位置不动，只累计连续靠上/靠下的握姿
-      if (touchZone == .top) {
-        _upperStreak++;
-        _lowerStreak = 0;
-      } else if (touchZone == .bottom) {
-        _lowerStreak++;
-        _upperStreak = 0;
-      } else {
-        _upperStreak = 0;
-        _lowerStreak = 0;
-      }
-      final targetZone = _upperStreak >= kVerticalStreakThreshold
-          ? _GripZone.top
-          : _lowerStreak >= kVerticalStreakThreshold
-              ? _GripZone.bottom
-              : null;
-      if (targetZone != null) {
-        _upperStreak = 0;
-        _lowerStreak = 0;
-        if (targetZone != _zone) {
-          _zone = targetZone;
-          _anchorCenter = _computeCenter(
-            size: size,
-            padding: padding,
-            isLeft: isLeft,
-            zone: _zone,
-          );
-        }
-      }
+      if (mounted) setState(() {});
     }
-
-    // 位置可能在首次/换手/连续倾向时更新，触发一次轻量重建
-    if (mounted) setState(() {});
   }
 
-  void _handlePointerUp(PointerUpEvent event) =>
-      _activePointers.remove(event.pointer);
+  void _handlePointerMove(PointerMoveEvent event) {
+    final track = _tracks[event.pointer];
+    if (track == null) return;
+    final delta = (event.localPosition.dy - track.startLocalY).abs();
+    if (delta > track.maxDeltaY) {
+      track.maxDeltaY = delta;
+    }
+  }
+
+  void _handlePointerUp(PointerUpEvent event) {
+    final track = _tracks.remove(event.pointer);
+    if (track == null || !track.oneHand || track.onBall) return;
+    if (track.maxDeltaY < kSwipeMinDistance) return;
+
+    final origin = _origin;
+    if (origin == null) return;
+    final size = MediaQuery.sizeOf(context);
+    final padding = MediaQuery.viewPaddingOf(context);
+    final y = (event.localPosition + origin).dy;
+    final ratio = y / size.height;
+
+    if (_streakAnchorRatio == null ||
+        (ratio - _streakAnchorRatio!).abs() > kSamePositionTolerance) {
+      _streakAnchorRatio = ratio;
+      _streakSamples
+        ..clear()
+        ..add(y);
+    } else {
+      _streakSamples.add(y);
+    }
+
+    if (_streakSamples.length >= kSwipeStreakThreshold) {
+      final targetY =
+          _streakSamples.reduce((a, b) => a + b) / _streakSamples.length;
+      _anchorCenter = _computeCenter(
+        size: size,
+        padding: padding,
+        isLeft: _isLeftHand ?? track.isLeft,
+        y: targetY,
+      );
+      _resetStreak();
+      if (mounted) setState(() {});
+    }
+  }
 
   void _handlePointerCancel(PointerCancelEvent event) =>
-      _activePointers.remove(event.pointer);
+      _tracks.remove(event.pointer);
 
   @override
   void didUpdateWidget(GripRefreshBall oldWidget) {
@@ -229,12 +249,10 @@ class _GripRefreshBallState extends State<GripRefreshBall> {
       // 关闭开关时重置记忆，下次开启按当前握姿重新定位
       _anchorCenter = null;
       _isLeftHand = null;
-      _zone = .middle;
-      _upperStreak = 0;
-      _lowerStreak = 0;
+      _resetStreak();
       _isScrolling = false;
       _scrollIdleTimer?.cancel();
-      _activePointers.clear();
+      _tracks.clear();
     }
   }
 
@@ -255,6 +273,7 @@ class _GripRefreshBallState extends State<GripRefreshBall> {
       child: Listener(
         behavior: HitTestBehavior.translucent,
         onPointerDown: _handlePointerDown,
+        onPointerMove: _handlePointerMove,
         onPointerUp: _handlePointerUp,
         onPointerCancel: _handlePointerCancel,
         child: Stack(
