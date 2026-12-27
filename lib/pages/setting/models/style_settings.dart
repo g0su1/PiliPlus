@@ -22,6 +22,7 @@ import 'package:PiliPlus/models/common/msg/msg_unread_type.dart';
 import 'package:PiliPlus/models/common/nav_bar_config.dart';
 import 'package:PiliPlus/models/common/theme/theme_color_type.dart';
 import 'package:PiliPlus/models/common/theme/theme_type.dart';
+import 'package:PiliPlus/pages/home/controller.dart';
 import 'package:PiliPlus/pages/main/controller.dart';
 import 'package:PiliPlus/pages/mine/controller.dart';
 import 'package:PiliPlus/pages/setting/models/model.dart';
@@ -118,6 +119,19 @@ List<SettingsModel> get styleSettings => [
       setKey: SettingBoxKey.showRefreshFAB,
       defaultVal: true,
       needReboot: true,
+    ),
+  if (PlatformUtils.isMobile)
+    SwitchModel(
+      title: '单手握持刷新悬浮球',
+      subtitle: '首页按握姿显示 0.8cm 刷新球，点击刷新当前页',
+      leading: const Icon(Icons.touch_app_outlined),
+      setKey: SettingBoxKey.enableGripRefreshBall,
+      defaultVal: true,
+      onChanged: (value) {
+        try {
+          Get.find<HomeController>().enableGripRefreshBall.value = value;
+        } catch (_) {}
+      },
     ),
   NormalModel(
     title: '页面过渡动画',

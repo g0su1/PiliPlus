@@ -173,6 +173,7 @@ abstract final class SettingBoxKey {
       blockReplyAtCount = 'blockReplyAtCount',
       filterIntro = 'filterIntro',
       showRefreshFAB = 'showRefreshFAB',
+      enableGripRefreshBall = 'enableGripRefreshBall',
       autoWearMedal = 'autoWearMedal';
 
   static const String superChatType = 'superChatType',

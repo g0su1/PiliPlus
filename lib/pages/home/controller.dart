@@ -7,6 +7,7 @@ import 'package:PiliPlus/models/common/home_tab_type.dart';
 import 'package:PiliPlus/pages/common/common_controller.dart';
 import 'package:PiliPlus/pages/main/controller.dart';
 import 'package:PiliPlus/services/account_service.dart';
+import 'package:PiliPlus/utils/extension/scroll_controller_ext.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
@@ -25,6 +26,9 @@ class HomeController extends GetxController
   bool enableSearchWord = Pref.enableSearchWord;
   late final RxString defaultSearch = ''.obs;
   late int lateCheckSearchAt = 0;
+
+  /// 首页单手握持刷新悬浮球开关（与设置页实时同步）
+  final RxBool enableGripRefreshBall = Pref.enableGripRefreshBall.obs;
 
   ScrollOrRefreshMixin get controller => tabs[tabController.index].ctr();
 
@@ -61,6 +65,12 @@ class HomeController extends GetxController
 
   @override
   Future<void> showRefresh() => controller.showRefresh();
+
+  /// 悬浮球刷新：先回到当前子页顶部，再触发刷新
+  void toTopAndRefresh() {
+    controller.scrollController.jumpToTop();
+    showRefresh();
+  }
 
   void setTabConfig() {
     final tabs = GStorage.setting.get(SettingBoxKey.tabBarSort) as List?;

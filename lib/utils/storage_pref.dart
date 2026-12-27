@@ -1156,6 +1156,10 @@ abstract final class Pref {
   static bool get showRefreshFAB =>
       _setting.get(SettingBoxKey.showRefreshFAB, defaultValue: true);
 
+  /// 首页单手握持跟随刷新悬浮球
+  static bool get enableGripRefreshBall =>
+      _setting.get(SettingBoxKey.enableGripRefreshBall, defaultValue: true);
+
   static bool get cachePlayInfo =>
       _setting.get(SettingBoxKey.cachePlayInfo, defaultValue: true);
 
